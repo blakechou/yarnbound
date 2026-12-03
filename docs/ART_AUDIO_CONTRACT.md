@@ -1,0 +1,139 @@
+# 毛線綁一起 (Yarnbound): art & audio contract
+
+An original 2D co-op platformer for 1–4 online players. The players are small, round
+**yarn-ball critters** tied together in a chain by **yarn**. They walk, jump, grab onto
+surfaces and hooks, swing on the yarn and climb it to help each other through levels.
+Everything here (characters, names, art, music, look) must be original.
+
+The game runs in the browser on a `<canvas>`, drawn with the 2D context. No image files,
+no external fonts, no network requests, no libraries: everything is drawn in code and all
+sound is synthesized with the Web Audio API.
+
+This contract fixes the exact module interfaces. The game engine (written by someone else)
+imports these modules and calls these functions only. Files you own:
+
+- `public/art.js` (ES module)
+- `public/audio.js` (ES module)
+- `public/style.css` (lobby/menu UI styling)
+
+Do not edit any other file.
+
+## World units
+
+- 1 tile = `TILE = 32` px (world pixels). The camera may scale the whole world (`ctx` is
+  already transformed: draw in world pixels).
+- y grows downward. Positions are top-left corners unless noted.
+- Player hitbox: 22 × 26 px. A critter may be drawn a bit bigger than its hitbox
+  (up to ~30 × 32), anchored at the hitbox's bottom-centre (feet on the ground).
+- `t` is time in seconds (float), for animation.
+
+## `public/art.js`
+
+```js
+export const TILE = 32;
+
+// The four playable critters, in slot order 0..3. Original names (Chinese + English),
+// one distinct main colour each, readable on every background theme.
+export const CHARACTERS = [
+  { id: 0, name: '…', nameEn: '…', color: '#rrggbb', desc: '短短一句中文介紹' },
+  // … 4 entries
+];
+
+// Level background (parallax), fills the whole view. Called with an identity
+// transform (screen pixels), BEFORE the world transform is applied.
+// theme: 'yarnroom' | 'garden' | 'rooftop' | 'storm'
+export function drawBackground(ctx, viewW, viewH, camX, camY, theme, t) {}
+
+// One static tile, in world pixels. type: 'solid' | 'oneway' | 'spikes'.
+// mask: 4-bit neighbour mask of same-type tiles: 1 = up, 2 = right, 4 = down, 8 = left
+// (use it for edges, grass tops, rounded corners). spikes point up.
+export function drawTile(ctx, type, x, y, mask, theme, t) {}
+
+// A critter. p = {
+//   x, y, w, h,          // hitbox, world px (top-left)
+//   vx, vy,              // velocity px/s
+//   facing,              // 1 right, -1 left
+//   state,               // 'idle' | 'run' | 'jump' | 'fall' | 'grab' | 'climb' | 'dead'
+//   char,                // 0..3 index into CHARACTERS
+//   name,                // player nickname (string) — draw it small above the head
+//   isMe,                // true for the local player (e.g. a small marker/arrow)
+// }
+export function drawPlayer(ctx, p, t) {}
+
+// One yarn link between two neighbouring critters. points: [{x,y}, …] (≥ 2, world px)
+// along the yarn. tension 0 (slack) .. 1 (taut, about to pull). colorA / colorB: the two
+// critters' colours (the yarn can blend or be twisted from both).
+export function drawRope(ctx, points, tension, colorA, colorB, t) {}
+
+// Level objects, world px.
+// kind / state:
+//   'checkpoint' : {active: bool}            x,y,w,h = 32 × 64 (a knitting-needle flag or similar)
+//   'goal'       : {}                        x,y,w,h = zone players must all reach (≥ 64 × 64)
+//   'button'     : {pressed: bool, id: 'a'}  x,y,w,h = 32 × 8 pressure plate sitting on the floor
+//   'door'       : {open: 0..1, id: 'A'}     x,y,w,h = tall gate (32 × n*32); open=1 means fully open
+//   'spring'     : {squash: 0..1}            x,y,w,h = 32 × 16 on the floor
+//   'platform'   : {}                        x,y,w,h = moving platform (w multiple of 32, h = 12)
+//   'hook'       : {used: bool}              x,y,w,h = 32 × 32, a ring/peg critters can grab in mid-air
+export function drawProp(ctx, kind, x, y, w, h, state, theme, t) {}
+
+// Small particle/effect helper the engine calls on events (optional visuals, may be
+// a no-op). kind: 'dust' | 'spark' | 'poof' | 'confetti'. Return nothing; keep your
+// own particle list and draw it in drawEffects.
+export function spawnEffect(kind, x, y) {}
+export function drawEffects(ctx, dt, t) {}   // world px, called every frame after props/players
+
+// Title logo for the menu: draws on a separate small canvas (screen px), centred at cx, cy.
+export function drawLogo(ctx, cx, cy, scale, t) {}
+
+// A critter portrait for the lobby's character picker (screen px, size × size box).
+export function drawPortrait(ctx, char, x, y, size, t) {}
+```
+
+Look and feel: soft, cosy, hand-made — felt, wool, buttons, stitches, cardboard. Each theme
+has its own palette: `yarnroom` (warm wooden knitting room), `garden` (green, flowers),
+`rooftop` (dusk city roofs), `storm` (dark clouds, wind, lightning flashes). Tiles must be
+clearly readable as solid vs one-way vs spikes. Performance: everything must draw at 60 fps
+with ~2000 tiles on screen at most; cache tile drawings in offscreen canvases keyed by
+(type, mask, theme) if they are expensive.
+
+## `public/audio.js`
+
+```js
+// Call once from a user gesture (click / key). Creates the AudioContext.
+export function initAudio() {}
+
+// Background music, looping, synthesized. Crossfade when switching.
+// track: 'menu' | 'yarnroom' | 'garden' | 'rooftop' | 'storm' | 'victory'
+export function playMusic(track) {}
+export function stopMusic() {}
+
+// One-shot sound effects:
+// 'jump' | 'land' | 'grab' | 'release' | 'taut' | 'climb' | 'checkpoint' | 'death' |
+// 'respawn' | 'button' | 'door' | 'spring' | 'win' | 'join' | 'leave' | 'click' | 'countdown'
+export function sfx(name, opts) {}   // opts optional: { volume: 0..1, pan: -1..1 }
+
+export function setVolume(music, effects) {}  // each 0..1
+```
+
+Music: original, cheerful, cosy, loopable (each track ≥ 30 s before it loops), distinct per
+theme (e.g. `storm` tenser, `victory` short fanfare that does not loop). Keep the master
+volume moderate; sfx must not clip when many fire at once.
+
+## `public/style.css`
+
+Styles the HTML menus around the canvas. The engine's HTML uses these ids/classes:
+
+- `body`, `#app` (full-window container), `#game` (the canvas, fills the window)
+- `.screen` (a full-window overlay panel; `.hidden` hides anything)
+- `#menu` with `#logo` (canvas 480 × 200), `.card`, `label`, `input`, `button`,
+  `button.primary`, `button.secondary`, `.row`, `.error`
+- `#lobby` with `#room-code` (big room code), `#player-list` > `li.player` (contains
+  `canvas.portrait` 48 × 48, `span.pname`, `span.tag` e.g. 房主/你), `#char-picker` >
+  `button.char` (contains `canvas` 64 × 64 and `span`; `.selected`, `.taken`), `#share-hint`
+- `#hud` (top bar during play): `#hud-level`, `#hud-deaths`, `#hud-players`,
+  `#hud-controls`, `#toast` (centred message, `.show` to display)
+- `#pause` overlay with buttons
+
+Use the same cosy hand-made look (felt card, stitched borders, rounded, warm colours). Use
+only system fonts (e.g. `"PingFang TC", "Noto Sans TC", system-ui, sans-serif`); UI text is
+Traditional Chinese.

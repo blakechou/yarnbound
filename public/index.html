@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>毛線綁一起 Yarnbound</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="extra.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game"></canvas>
+
+    <!-- main menu -->
+    <section id="menu" class="screen">
+      <canvas id="logo" width="480" height="200"></canvas>
+      <div class="card">
+        <label for="name">你的名字</label>
+        <input id="name" maxlength="12" placeholder="毛球" autocomplete="off">
+        <div class="row">
+          <button id="btn-create" class="primary">開新房間</button>
+        </div>
+        <div class="row">
+          <input id="join-code" maxlength="4" placeholder="房間代碼" autocomplete="off">
+          <button id="btn-join" class="secondary">加入</button>
+        </div>
+        <p class="error" id="menu-error"></p>
+      </div>
+    </section>
+
+    <!-- lobby -->
+    <section id="lobby" class="screen hidden">
+      <div class="card">
+        <div class="row">
+          <span>房間代碼</span>
+          <strong id="room-code">----</strong>
+          <button id="btn-copy" class="secondary">複製邀請連結</button>
+        </div>
+        <p id="share-hint"></p>
+        <ul id="player-list"></ul>
+        <label>選擇角色</label>
+        <div id="char-picker"></div>
+        <div class="row" id="host-controls">
+          <label for="level-select">從哪一關開始</label>
+          <select id="level-select"></select>
+          <button id="btn-start" class="primary">開始！</button>
+        </div>
+        <p id="wait-host">等待房主開始遊戲…</p>
+        <div class="row">
+          <button id="btn-leave" class="secondary">離開房間</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- in-game HUD -->
+    <div id="hud" class="hidden">
+      <span id="hud-level"></span>
+      <span id="hud-deaths"></span>
+      <span id="hud-players"></span>
+      <span id="hud-controls">Tab 看地圖　Esc 選單</span>
+    </div>
+    <div id="toast"></div>
+
+    <!-- pause -->
+    <section id="pause" class="screen hidden">
+      <div class="card">
+        <h2>暫停</h2>
+        <p class="controls-help">
+          ← → / A D：移動　　空白鍵 / W / ↑：跳<br>
+          按住 Shift / K：抓住（地面、牆、掛勾）<br>
+          懸空時 ↑ ↓：沿著毛線爬上爬下<br>
+          抓牆時按跳：蹬牆跳　　↓ 穿過薄平台<br>
+          按住 Tab：看整張地圖　　1–4：表情　　也支援遊戲手把
+        </p>
+        <div class="row"><button id="btn-resume" class="primary">繼續</button></div>
+        <div class="row host-only"><button id="btn-restart" class="secondary">重來這一關</button></div>
+        <div class="row host-only"><button id="btn-to-lobby" class="secondary">回到大廳</button></div>
+        <div class="row"><button id="btn-quit" class="secondary">離開房間</button></div>
+        <div class="row">
+          <label>音樂 <input id="vol-music" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+          <label>音效 <input id="vol-sfx" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

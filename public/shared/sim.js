@@ -1,0 +1,650 @@
+// Yarnbound — authoritative game simulation. Runs on the server (Node) at a fixed 60 Hz.
+// Pure logic, no DOM: also imported by tests.
+
+export const TILE = 32;
+export const DT = 1 / 60;
+
+export const T_EMPTY = 0, T_SOLID = 1, T_ONEWAY = 2, T_SPIKES = 3;
+
+const PW = 22, PH = 26;
+const GRAVITY = 1900;
+const MAX_FALL = 950;
+const RUN_SPEED = 230;
+const ACC_GROUND = 2400;
+const ACC_AIR = 1300;
+const FRICTION = 2800;
+const JUMP_V = 610;
+const JUMP_CUT = 0.45;          // release jump early -> shorter hop
+const COYOTE = 0.1;
+const JUMP_BUFFER = 0.12;
+const WALL_JUMP_VX = 260;
+const SPRING_V = 1000;
+export const LINK_MAX = 120;    // yarn length between two neighbours (px)
+export const LINK_MIN = 30;
+const CLIMB_SPEED = 150;
+const REEL_BACK = 220;
+const HOOK_RANGE = 40;
+const MAX_WALL_HOPS = 2;     // climb-hops up a wall before you must land
+const DEATH_DELAY = 0.9;
+const WIN_DELAY = 3.5;
+const DOOR_SPEED = 3;
+
+// ---------------------------------------------------------------------------
+// Level parsing
+
+export function parseLevel(def) {
+  const rows = def.map;
+  const h = rows.length;
+  const w = Math.max(...rows.map(r => r.length));
+  const tiles = new Uint8Array(w * h);
+  const lv = {
+    name: def.name, theme: def.theme || 'yarnroom', hint: def.hint || '',
+    w, h, tiles,
+    spawns: [], checkpoints: [], goal: null, buttons: [], doors: [], springs: [], hooks: [],
+    movers: [],
+  };
+  const doorCells = {};
+  let goalMinX = Infinity, goalMinY = Infinity, goalMaxX = -Infinity, goalMaxY = -Infinity;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const c = rows[y][x] || ' ';
+      const i = y * w + x;
+      switch (c) {
+        case '#': tiles[i] = T_SOLID; break;
+        case '=': tiles[i] = T_ONEWAY; break;
+        case '^': tiles[i] = T_SPIKES; break;
+        case 'S': lv.spawns.push({ x: x * TILE + TILE / 2, y: (y + 1) * TILE }); break;
+        case 'C': lv.checkpoints.push({ x: x * TILE, y: (y - 1) * TILE, w: TILE, h: TILE * 2,
+          sx: x * TILE + TILE / 2, sy: (y + 1) * TILE }); break;
+        case 'G':
+          goalMinX = Math.min(goalMinX, x); goalMinY = Math.min(goalMinY, y);
+          goalMaxX = Math.max(goalMaxX, x); goalMaxY = Math.max(goalMaxY, y); break;
+        case 'J': lv.springs.push({ x: x * TILE, y: y * TILE + 16, w: TILE, h: 16, squash: 0 }); break;
+        case 'o': lv.hooks.push({ x: x * TILE, y: y * TILE, w: TILE, h: TILE,
+          cx: x * TILE + TILE / 2, cy: y * TILE + TILE / 2, used: false }); break;
+        default:
+          if (c >= 'a' && c <= 'f') {
+            lv.buttons.push({ id: c, x: x * TILE + 2, y: y * TILE + 24, w: TILE - 4, h: 8, pressed: false });
+          } else if (c >= 'A' && c <= 'F') {
+            (doorCells[c] ||= []).push({ x, y });
+          }
+      }
+    }
+  }
+  // Doors: each contiguous vertical run of a door letter is one door.
+  for (const [id, cells] of Object.entries(doorCells)) {
+    cells.sort((a, b) => a.x - b.x || a.y - b.y);
+    let cur = null;
+    for (const c of cells) {
+      if (cur && cur.cx === c.x && cur.cy + cur.n === c.y) { cur.n++; continue; }
+      cur = { cx: c.x, cy: c.y, n: 1 };
+      lv.doors.push(cur);
+      cur.id = id;
+    }
+  }
+  lv.doors = lv.doors.map(d => {
+    // 'a|b' = a OR b, 'a+b' = a AND b  ->  [[a], [b]] / [[a, b]]
+    const spec = (def.doors && def.doors[d.id]) || d.id.toLowerCase();
+    const needs = spec.split('|').map(g => g.split('+').map(t => t.trim()).filter(Boolean));
+    return { id: d.id, x: d.cx * TILE, y: d.cy * TILE, w: TILE, h: d.n * TILE, open: 0, needs,
+      latch: !!(def.latch && def.latch.includes(d.id)), latched: false };
+  });
+  if (goalMinX !== Infinity) {
+    lv.goal = { x: goalMinX * TILE, y: goalMinY * TILE,
+      w: (goalMaxX - goalMinX + 1) * TILE, h: (goalMaxY - goalMinY + 1) * TILE };
+  }
+  for (const m of def.movers || []) {
+    const pts = m.path.map(([px, py]) => ({ x: px * TILE, y: py * TILE }));
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    lv.movers.push({ x: pts[0].x, y: pts[0].y, w: (m.w || 3) * TILE, h: 12, pts, len,
+      speed: m.speed || 70, s: 0, dir: 1, dx: 0, dy: 0 });
+  }
+  if (!lv.spawns.length) lv.spawns.push({ x: 2 * TILE, y: 2 * TILE });
+  // Spawn point 0 is the start "checkpoint".
+  lv.checkpoints.unshift({ x: lv.spawns[0].x - 16, y: lv.spawns[0].y - 64, w: 32, h: 64,
+    sx: lv.spawns[0].x, sy: lv.spawns[0].y, start: true });
+  return lv;
+}
+
+// ---------------------------------------------------------------------------
+// Game
+
+export function newInput() {
+  return { l: false, r: false, u: false, d: false, j: false, g: false };
+}
+
+export class Game {
+  constructor(levelDef, levelIndex = 0) {
+    this.levelIndex = levelIndex;
+    this.def = levelDef;
+    this.lv = parseLevel(levelDef);
+    this.players = [];      // chain order
+    this.links = [];        // links[i] joins players[i] and players[i+1]
+    this.checkpoint = 0;
+    this.phase = 'play';    // play | dead | win
+    this.phaseTimer = 0;
+    this.deaths = 0;
+    this.time = 0;
+    this.tick = 0;
+    this.events = [];       // {e, x, y, id} drained by the server each tick
+  }
+
+  // --- players -------------------------------------------------------------
+
+  addPlayer(id, name, char) {
+    const p = {
+      id, name, char,
+      x: 0, y: 0, vx: 0, vy: 0, w: PW, h: PH, facing: 1,
+      onGround: false, wasGround: false, coyote: 0, jumpBuf: 0, jumpHeld: false,
+      anchor: null,        // {x, y} fixed position while grabbing
+      grabLock: 0,         // seconds before grab can re-attach (after a wall jump)
+      wallHops: 0,         // climb-hops used since last landing
+      climbing: 0, state: 'idle', dead: false,
+      input: newInput(), prevInput: newInput(),
+      ground: null,        // mover the player stands on
+    };
+    this.players.push(p);
+    this.rebuildLinks();
+    this.placeAtCheckpoint(p, this.players.length - 1);
+    return p;
+  }
+
+  removePlayer(id) {
+    this.players = this.players.filter(p => p.id !== id);
+    this.rebuildLinks();
+  }
+
+  rebuildLinks() {
+    const old = this.links;
+    this.links = [];
+    for (let i = 0; i + 1 < this.players.length; i++) {
+      this.links.push({ len: old[i] ? old[i].len : LINK_MAX });
+    }
+  }
+
+  placeAtCheckpoint(p, i) {
+    const cp = this.lv.checkpoints[this.checkpoint];
+    const n = this.players.length;
+    const off = (i - (n - 1) / 2) * 24;
+    p.x = cp.sx + off - PW / 2;
+    p.y = cp.sy - PH - 1;
+    p.vx = p.vy = 0;
+    p.anchor = null;
+    p.dead = false;
+    p.ground = null;
+    // never spawn inside a wall
+    if (this.overlapsSolid(p.x, p.y, PW, PH)) p.x = cp.sx - PW / 2;
+  }
+
+  setInput(id, input) {
+    const p = this.players.find(q => q.id === id);
+    if (!p) return;
+    for (const k of ['l', 'r', 'u', 'd', 'j', 'g']) p.input[k] = !!input[k];
+  }
+
+  // --- collision -----------------------------------------------------------
+
+  tileAt(tx, ty) {
+    const lv = this.lv;
+    if (tx < 0 || tx >= lv.w) return T_SOLID;      // side walls
+    if (ty < 0) return T_EMPTY;
+    if (ty >= lv.h) return T_EMPTY;                // bottom is open: fall = death
+    return lv.tiles[ty * lv.w + tx];
+  }
+
+  doorSolid(d) { return d.open < 0.9; }
+
+  overlapsSolid(x, y, w, h) {
+    const x0 = Math.floor(x / TILE), x1 = Math.floor((x + w - 0.001) / TILE);
+    const y0 = Math.floor(y / TILE), y1 = Math.floor((y + h - 0.001) / TILE);
+    for (let ty = y0; ty <= y1; ty++)
+      for (let tx = x0; tx <= x1; tx++)
+        if (this.tileAt(tx, ty) === T_SOLID) return true;
+    for (const d of this.lv.doors)
+      if (this.doorSolid(d) && rectsOverlap(x, y, w, h, d.x, d.y, d.w, d.h)) return true;
+    return false;
+  }
+
+  // Platforms you can stand on from above (one-way tiles, movers). Returns the top y
+  // of the first such surface crossed when the feet go from yOld to yNew, or null.
+  landingSurface(p, x, feetOld, feetNew) {
+    let best = null, mover = null;
+    const x0 = Math.floor(x / TILE), x1 = Math.floor((x + PW - 0.001) / TILE);
+    const ty0 = Math.floor(feetOld / TILE), ty1 = Math.floor((feetNew - 0.001) / TILE);
+    for (let ty = Math.max(ty0, 0); ty <= ty1; ty++) {
+      const top = ty * TILE;
+      if (top < feetOld - 0.01 || top > feetNew) continue;
+      for (let tx = x0; tx <= x1; tx++) {
+        if (this.tileAt(tx, ty) === T_ONEWAY && (best === null || top < best)) best = top;
+      }
+    }
+    if (!p.input.d || p.anchor) {
+      for (const m of this.lv.movers) {
+        if (x + PW <= m.x || x >= m.x + m.w) continue;
+        if (m.y >= feetOld - 0.01 - Math.max(0, m.dy) && m.y <= feetNew + Math.max(0, -m.dy)) {
+          if (best === null || m.y <= best) { best = m.y; mover = m; }
+        }
+      }
+    } else {
+      // holding down drops through one-way tiles
+      best = null;
+    }
+    return best === null ? null : { y: best, mover };
+  }
+
+  // Move with collision, in small sub-steps so nothing tunnels. Returns hit flags.
+  moveBy(p, dx, dy) {
+    const hit = { l: false, r: false, u: false, d: false, mover: null };
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 8));
+    const sx = dx / steps, sy = dy / steps;
+    for (let s = 0; s < steps; s++) {
+      if (sx !== 0) {
+        const nx = p.x + sx;
+        if (this.overlapsSolid(nx, p.y, PW, PH)) {
+          // slide to contact
+          if (sx > 0) { p.x = Math.floor((nx + PW) / TILE) * TILE - PW - 0.001; hit.r = true; }
+          else { p.x = Math.ceil(nx / TILE) * TILE + 0.001; hit.l = true; }
+          if (this.overlapsSolid(p.x, p.y, PW, PH)) p.x = nx - sx; // door edge etc.
+          if (this.overlapsSolid(p.x, p.y, PW, PH)) p.x -= 0; // give up quietly
+        } else p.x = nx;
+      }
+      if (sy !== 0) {
+        const ny = p.y + sy;
+        if (this.overlapsSolid(p.x, ny, PW, PH)) {
+          if (sy > 0) { p.y = Math.floor((ny + PH) / TILE) * TILE - PH - 0.001; hit.d = true; }
+          else { p.y = Math.ceil(ny / TILE) * TILE + 0.001; hit.u = true; }
+          if (this.overlapsSolid(p.x, p.y, PW, PH)) { p.y = ny - sy; }
+        } else if (sy > 0) {
+          const surf = this.landingSurface(p, p.x, p.y + PH, ny + PH);
+          if (surf) { p.y = surf.y - PH - 0.001; hit.d = true; hit.mover = surf.mover; }
+          else p.y = ny;
+        } else p.y = ny;
+      }
+      if ((hit.l || hit.r) && (hit.u || hit.d)) { /* keep going: other axis may still move */ }
+    }
+    return hit;
+  }
+
+  standingOn(p) {
+    if (this.overlapsSolid(p.x, p.y + 1.5, PW, PH)) return { mover: null };
+    const feet = p.y + PH;
+    const x0 = Math.floor(p.x / TILE), x1 = Math.floor((p.x + PW - 0.001) / TILE);
+    const ty = Math.floor((feet + 1) / TILE);
+    if (Math.abs(ty * TILE - feet) < 1.5 && !p.input.d)
+      for (let tx = x0; tx <= x1; tx++) if (this.tileAt(tx, ty) === T_ONEWAY) return { mover: null };
+    for (const m of this.lv.movers) {
+      if (p.x + PW > m.x && p.x < m.x + m.w && Math.abs(m.y - feet) < 2.5 && !p.input.d) return { mover: m };
+    }
+    return null;
+  }
+
+  touchingWall(p) {
+    if (this.overlapsSolid(p.x - 1.5, p.y, PW, PH)) return -1;
+    if (this.overlapsSolid(p.x + 1.5, p.y, PW, PH)) return 1;
+    return 0;
+  }
+
+  // --- step ----------------------------------------------------------------
+
+  step() {
+    this.tick++;
+    this.time += DT;
+    const lv = this.lv;
+
+    this.updateMovers();
+
+    if (this.phase === 'dead') {
+      this.phaseTimer -= DT;
+      if (this.phaseTimer <= 0) this.respawnAll();
+      this.copyInputs();
+      return;
+    }
+    if (this.phase === 'win') {
+      this.phaseTimer -= DT;
+      // players can still wander around in the goal while celebrating
+    }
+
+    for (const p of this.players) this.updatePlayer(p);
+    this.solveRope();
+    this.updateRopeLengths();
+
+    for (const p of this.players) {
+      p.onGround = !p.anchor && p.vy >= 0 && !!this.standingOn(p);
+      if (p.onGround && !p.wasGround && p.vy >= 0) this.emit('land', p);
+      p.wasGround = p.onGround;
+      p.state = this.stateOf(p);
+    }
+
+    this.updateObjects();
+    if (this.phase === 'play') this.checkHazards();
+    if (this.phase === 'play') this.checkGoal();
+    this.copyInputs();
+  }
+
+  copyInputs() {
+    for (const p of this.players) Object.assign(p.prevInput, p.input);
+  }
+
+  stateOf(p) {
+    if (p.dead) return 'dead';
+    if (p.anchor) return 'grab';
+    if (p.climbing) return 'climb';
+    if (!p.onGround) return p.vy < 0 ? 'jump' : 'fall';
+    return Math.abs(p.vx) > 20 ? 'run' : 'idle';
+  }
+
+  updatePlayer(p) {
+    const inp = p.input, prev = p.prevInput;
+    const jumpPressed = inp.j && !prev.j;
+    if (jumpPressed) p.jumpBuf = JUMP_BUFFER; else p.jumpBuf = Math.max(0, p.jumpBuf - DT);
+    p.grabLock = Math.max(0, p.grabLock - DT);
+    p.climbing = 0;
+
+    // ---- grabbing -----------------------------------------------------------
+    if (p.anchor) {
+      if (!inp.g) { p.anchor = null; this.emit('release', p); }
+      else if (p.jumpBuf > 0) {
+        // jump off whatever we hold: wall-jump away from walls, hop up otherwise
+        const wall = this.touchingWall(p);
+        const toward = wall && ((wall < 0 && inp.l) || (wall > 0 && inp.r) || inp.u);
+        p.anchor = null;
+        p.jumpBuf = 0;
+        if (wall && toward && p.wallHops < MAX_WALL_HOPS && !this.standingOn(p)) {
+          // climb-hop: straight up along the wall, grab again higher
+          p.wallHops++;
+          p.vy = -JUMP_V * 0.9;
+          p.vx = 0;
+          p.grabLock = 0.12;
+        } else {
+          p.vy = -JUMP_V * 0.92;
+          p.vx = wall && !this.standingOn(p) ? -wall * WALL_JUMP_VX : (inp.l ? -RUN_SPEED : inp.r ? RUN_SPEED : 0);
+          p.grabLock = 0.22;
+        }
+        p.jumpHeld = true;
+        this.emit('jump', p);
+      } else {
+        // stay pinned (follow a moving platform we're holding)
+        if (p.anchor.mover) { p.anchor.x += p.anchor.mover.dx; p.anchor.y += p.anchor.mover.dy; }
+        p.x = p.anchor.x; p.y = p.anchor.y; p.vx = 0; p.vy = 0;
+        return;
+      }
+    }
+    if (inp.g && !p.anchor && p.grabLock <= 0) {
+      const hook = this.hookNear(p);
+      const stand = this.standingOn(p);
+      if (hook) {
+        p.x = hook.cx - PW / 2; p.y = hook.cy - PH / 2 + 4;
+        p.anchor = { x: p.x, y: p.y, hook };
+        hook.used = true;
+        p.wallHops = 0;
+      } else if (stand || this.touchingWall(p) || this.overlapsSolid(p.x, p.y - 1.5, PW, PH)) {
+        p.anchor = { x: p.x, y: p.y, mover: stand && stand.mover };
+      }
+      if (p.anchor) {
+        p.vx = p.vy = 0;
+        this.emit('grab', p);
+        return;
+      }
+    }
+
+    // ---- run ----------------------------------------------------------------
+    const ground = this.standingOn(p);
+    const onGround = !!ground && p.vy >= 0;
+    if (onGround) { p.coyote = COYOTE; p.wallHops = 0; } else p.coyote = Math.max(0, p.coyote - DT);
+    const dir = (inp.r ? 1 : 0) - (inp.l ? 1 : 0);
+    if (dir) p.facing = dir;
+    const acc = onGround ? ACC_GROUND : ACC_AIR;
+    if (dir) {
+      if (p.vx * dir < RUN_SPEED) {
+        p.vx += dir * acc * DT;
+        if (p.vx * dir > RUN_SPEED) p.vx = dir * RUN_SPEED;
+      } else {
+        // already faster than running (a swing): keep the momentum, slow down gently
+        p.vx -= dir * Math.min(p.vx * dir - RUN_SPEED, (onGround ? FRICTION : 200) * DT);
+      }
+    } else if (onGround) {
+      const f = FRICTION * DT;
+      p.vx = Math.abs(p.vx) <= f ? 0 : p.vx - Math.sign(p.vx) * f;
+    } else {
+      p.vx *= 0.995;
+    }
+
+    // ---- jump ---------------------------------------------------------------
+    if (p.jumpBuf > 0 && p.coyote > 0) {
+      p.vy = -JUMP_V;
+      p.jumpBuf = 0; p.coyote = 0;
+      p.jumpHeld = true;
+      p.ground = null;
+      this.emit('jump', p);
+    }
+    if (p.jumpHeld && !inp.j && p.vy < 0) { p.vy *= JUMP_CUT; p.jumpHeld = false; }
+    if (p.vy >= 0) p.jumpHeld = false;
+
+    // ---- climb the yarn -------------------------------------------------------
+    if (!onGround && (inp.u || inp.d)) {
+      const idx = this.players.indexOf(p);
+      const cand = [];
+      if (idx > 0) cand.push({ link: this.links[idx - 1], other: this.players[idx - 1] });
+      if (idx < this.players.length - 1) cand.push({ link: this.links[idx], other: this.players[idx + 1] });
+      // climb toward the neighbour that is above us and holding the yarn taut
+      let best = null;
+      for (const c of cand) {
+        const d = dist(p, c.other);
+        if (c.other.y + PH / 2 < p.y + PH / 2 - 8 && d > c.link.len - 6) {
+          if (!best || c.other.y < best.other.y) best = c;
+        }
+      }
+      if (best) {
+        if (inp.u) best.link.len = Math.max(LINK_MIN, best.link.len - CLIMB_SPEED * DT);
+        else best.link.len = Math.min(LINK_MAX, best.link.len + CLIMB_SPEED * DT);
+        best.link.climbT = 0.25;
+        p.climbing = inp.u ? 1 : -1;
+        if (this.tick % 14 === 0) this.emit('climb', p);
+      }
+    }
+
+    // ---- gravity & move ---------------------------------------------------------
+    p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * DT);
+    if (ground && ground.mover && onGround) { this.moveBy(p, ground.mover.dx, ground.mover.dy); }
+    const hit = this.moveBy(p, p.vx * DT, p.vy * DT);
+    if (hit.l || hit.r) p.vx = 0;
+    if (hit.u && p.vy < 0) p.vy = 0;
+    if (hit.d && p.vy > 0) p.vy = 0;
+  }
+
+  hookNear(p) {
+    const cx = p.x + PW / 2, cy = p.y + PH / 2;
+    let best = null, bd = HOOK_RANGE;
+    for (const h of this.lv.hooks) {
+      const d = Math.hypot(h.cx - cx, h.cy - cy);
+      if (d < bd) { bd = d; best = h; }
+    }
+    return best;
+  }
+
+  // Distance constraints between chain neighbours.
+  solveRope() {
+    const ps = this.players;
+    for (let iter = 0; iter < 6; iter++) {
+      for (let i = 0; i + 1 < ps.length; i++) {
+        const a = ps[i], b = ps[i + 1], L = this.links[i].len;
+        const ax = a.x + PW / 2, ay = a.y + PH / 2, bx = b.x + PW / 2, by = b.y + PH / 2;
+        let dx = bx - ax, dy = by - ay;
+        const d = Math.hypot(dx, dy);
+        if (d <= L || d < 0.0001) continue;
+        dx /= d; dy /= d;
+        const wa = a.anchor ? 0 : 1, wb = b.anchor ? 0 : 1;
+        if (wa + wb === 0) continue;
+        const corr = (d - L) / (wa + wb);
+        if (wa) this.moveBy(a, dx * corr * wa, dy * corr * wa);
+        if (wb) this.moveBy(b, -dx * corr * wb, -dy * corr * wb);
+        // inelastic: remove the separating part of the relative velocity
+        const rv = (b.vx - a.vx) * dx + (b.vy - a.vy) * dy;
+        if (rv > 0) {
+          const imp = rv / (wa + wb);
+          if (wa) { a.vx += dx * imp * wa; a.vy += dy * imp * wa; }
+          if (wb) { b.vx -= dx * imp * wb; b.vy -= dy * imp * wb; }
+          if (rv > 260 && iter === 0) this.emit('taut', b);
+        }
+      }
+    }
+  }
+
+  updateRopeLengths() {
+    for (let i = 0; i < this.links.length; i++) {
+      const link = this.links[i];
+      if (link.climbT > 0) { link.climbT -= DT; continue; }
+      if (link.len >= LINK_MAX) continue;
+      const a = this.players[i], b = this.players[i + 1];
+      const settled = q => q.anchor || this.standingOn(q);
+      if (settled(a) && settled(b)) link.len = Math.min(LINK_MAX, link.len + REEL_BACK * DT);
+    }
+  }
+
+  // ---- level objects -------------------------------------------------------------
+
+  updateMovers() {
+    for (const m of this.lv.movers) {
+      const ox = m.x, oy = m.y;
+      if (m.len > 0) {
+        m.s += m.dir * m.speed * DT;
+        if (m.s >= m.len) { m.s = m.len; m.dir = -1; }
+        if (m.s <= 0) { m.s = 0; m.dir = 1; }
+        let s = m.s;
+        for (let i = 1; i < m.pts.length; i++) {
+          const a = m.pts[i - 1], b = m.pts[i];
+          const sl = Math.hypot(b.x - a.x, b.y - a.y);
+          if (s <= sl || i === m.pts.length - 1) {
+            const k = sl ? Math.min(1, s / sl) : 0;
+            m.x = a.x + (b.x - a.x) * k; m.y = a.y + (b.y - a.y) * k;
+            break;
+          }
+          s -= sl;
+        }
+      }
+      m.dx = m.x - ox; m.dy = m.y - oy;
+    }
+  }
+
+  updateObjects() {
+    const lv = this.lv;
+    // buttons
+    for (const b of lv.buttons) {
+      const was = b.pressed;
+      b.pressed = this.players.some(p => !p.dead && rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4));
+      if (b.pressed && !was) this.emit('button', b);
+    }
+    // doors
+    for (const d of lv.doors) {
+      const want = d.latched || d.needs.some(group =>
+        group.every(id => lv.buttons.some(b => b.id === id && b.pressed)));
+      if (want && d.latch && !d.latched) d.latched = true;
+      const before = d.open;
+      if (want) d.open = Math.min(1, d.open + DOOR_SPEED * DT);
+      else {
+        const blocked = this.players.some(p => rectsOverlap(p.x, p.y, PW, PH, d.x, d.y, d.w, d.h));
+        if (!blocked) d.open = Math.max(0, d.open - DOOR_SPEED * DT);
+      }
+      if ((before === 0 && d.open > 0) || (before === 1 && d.open < 1)) this.emit('door', d);
+    }
+    // springs
+    for (const s of lv.springs) {
+      s.squash = Math.max(0, s.squash - DT * 4);
+      for (const p of this.players) {
+        if (p.anchor || p.dead || p.vy < 0) continue;
+        if (rectsOverlap(p.x, p.y, PW, PH, s.x + 4, s.y, s.w - 8, s.h)) {
+          p.vy = -SPRING_V; p.coyote = 0; p.jumpHeld = false;
+          p.y = Math.min(p.y, s.y - PH);
+          s.squash = 1;
+          this.emit('spring', p);
+        }
+      }
+    }
+    // hooks: "used" only while someone holds them
+    for (const h of lv.hooks) h.used = this.players.some(p => p.anchor && p.anchor.hook === h);
+    // checkpoints (index 0 is the start)
+    for (let i = 1; i < lv.checkpoints.length; i++) {
+      if (i <= this.checkpoint) continue;
+      const c = lv.checkpoints[i];
+      if (this.players.some(p => !p.dead && rectsOverlap(p.x, p.y, PW, PH, c.x, c.y, c.w, c.h))) {
+        this.checkpoint = i;
+        this.emit('checkpoint', { x: c.x + 16, y: c.y });
+      }
+    }
+  }
+
+  checkHazards() {
+    const lv = this.lv;
+    for (const p of this.players) {
+      let dead = p.y > lv.h * TILE + 160;
+      if (!dead) {
+        // spikes: shrunken hitbox so grazing an edge is fair
+        const x = p.x + 4, y = p.y + 8, w = PW - 8, h = PH - 8;
+        const x0 = Math.floor(x / TILE), x1 = Math.floor((x + w) / TILE);
+        const y0 = Math.floor(y / TILE), y1 = Math.floor((y + h) / TILE);
+        for (let ty = y0; ty <= y1 && !dead; ty++)
+          for (let tx = x0; tx <= x1 && !dead; tx++)
+            if (this.tileAt(tx, ty) === T_SPIKES && rectsOverlap(x, y, w, h, tx * TILE + 4, ty * TILE + 14, TILE - 8, TILE - 14)) dead = true;
+      }
+      if (dead) {
+        p.dead = true; p.state = 'dead';
+        this.phase = 'dead';
+        this.phaseTimer = DEATH_DELAY;
+        this.deaths++;
+        this.emit('death', p);
+        for (const q of this.players) { q.anchor = null; }
+        return;
+      }
+    }
+  }
+
+  respawnAll() {
+    this.phase = 'play';
+    this.players.forEach((p, i) => this.placeAtCheckpoint(p, i));
+    for (const l of this.links) l.len = LINK_MAX;
+    // reset latched doors? no: progress is kept.
+    this.emit('respawn', this.players[0] || { x: 0, y: 0 });
+  }
+
+  checkGoal() {
+    const g = this.lv.goal;
+    if (!g || !this.players.length) return;
+    const all = this.players.every(p => rectsOverlap(p.x, p.y, PW, PH, g.x, g.y, g.w, g.h));
+    if (all) {
+      this.phase = 'win';
+      this.phaseTimer = WIN_DELAY;
+      this.emit('win', { x: g.x + g.w / 2, y: g.y + g.h / 2 });
+    }
+  }
+
+  emit(e, o) {
+    this.events.push({ e, x: Math.round((o.x || 0) + (o.w ? o.w / 2 : 0)), y: Math.round((o.y || 0) + (o.h ? o.h / 2 : 0)), id: o.id });
+  }
+
+  // ---- network snapshot ---------------------------------------------------------
+
+  snapshot() {
+    const lv = this.lv;
+    return {
+      tick: this.tick,
+      phase: this.phase,
+      deaths: this.deaths,
+      cp: this.checkpoint,
+      players: this.players.map(p => [p.id, r1(p.x), r1(p.y), Math.round(p.vx), Math.round(p.vy), p.facing, p.state]),
+      links: this.links.map(l => Math.round(l.len)),
+      doors: lv.doors.map(d => r2(d.open)),
+      buttons: lv.buttons.map(b => b.pressed ? 1 : 0),
+      springs: lv.springs.map(s => r2(s.squash)),
+      hooks: lv.hooks.map(h => h.used ? 1 : 0),
+      movers: lv.movers.map(m => [r1(m.x), r1(m.y)]),
+    };
+  }
+}
+
+function r1(v) { return Math.round(v * 10) / 10; }
+function r2(v) { return Math.round(v * 100) / 100; }
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+export function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}

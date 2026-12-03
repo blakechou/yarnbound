@@ -1,0 +1,17 @@
+/* Small additions for elements outside the art contract (owned by main.js). */
+select {
+  font: inherit;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 2px dashed rgba(120, 80, 60, 0.45);
+  background: rgba(255, 250, 240, 0.95);
+  color: inherit;
+}
+#wait-host { opacity: 0.8; text-align: center; margin: 8px 0; }
+.controls-help { line-height: 1.8; margin: 8px 0 14px; }
+#pause h2 { margin: 0 0 6px; text-align: center; }
+#pause input[type=range] { width: 110px; vertical-align: middle; }
+#player-list { padding: 0; margin: 8px 0; }
+#player-list li.player { box-sizing: border-box; max-width: 100%; }
+#lobby .card { width: min(640px, 94vw); }
+#lobby #player-list, #lobby #char-picker { width: 100%; box-sizing: border-box; }

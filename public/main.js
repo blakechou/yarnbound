@@ -1,0 +1,575 @@
+// Yarnbound client: menus, networking, input, interpolation, camera and rendering.
+import * as art from './art.js';
+import * as audio from './audio.js';
+import { hostRoom, joinRoom, cleanCode } from './net.js';
+import { parseLevel, TILE, T_SOLID, T_ONEWAY, T_SPIKES, DT } from './shared/sim.js';
+
+const $ = id => document.getElementById(id);
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+
+// Calls into art/audio must never take the game down.
+function safe(fn, ...args) {
+  try { return fn && fn(...args); } catch (e) { if (!safe.warned) { console.warn(e); safe.warned = true; } }
+}
+const CHARS = (art.CHARACTERS && art.CHARACTERS.length === 4) ? art.CHARACTERS : [
+  { name: '紅', color: '#e85d5d' }, { name: '藍', color: '#4f8fe8' },
+  { name: '黃', color: '#f2c14e' }, { name: '綠', color: '#5cbf7a' }];
+
+// ---------------------------------------------------------------------------
+// State
+
+const S = {
+  net: null, myId: null, code: null,
+  lobby: null,
+  screen: 'menu',
+  level: null,        // { index, total, def, lv (parsed), players: {id -> {name, char}} , tileCache }
+  snaps: [],          // [{time, s}]
+  paused: false,
+  cam: { x: 0, y: 0, scale: 1 },
+  ropes: [],          // visual verlet ropes, one per link
+  emotes: new Map(),  // id -> {e, until}
+  lastPhase: 'play',
+  rtt: 0,
+};
+
+// ---------------------------------------------------------------------------
+// Screens
+
+function show(name) {
+  S.screen = name;
+  for (const id of ['menu', 'lobby']) $(id).classList.toggle('hidden', id !== name);
+  $('hud').classList.toggle('hidden', name !== 'game');
+  if (name !== 'game') setPaused(false);
+}
+
+function setPaused(p) {
+  S.paused = p;
+  $('pause').classList.toggle('hidden', !p);
+  const host = S.lobby && S.lobby.host === S.myId;
+  for (const el of document.querySelectorAll('.host-only')) el.classList.toggle('hidden', !host);
+}
+
+let toastTimer = 0;
+function toast(msg, ms = 2200) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// ---------------------------------------------------------------------------
+// Menu
+
+const params = new URLSearchParams(location.search);
+$('name').value = localStorage.getItem('yb-name') || '';
+if (params.get('room')) $('join-code').value = params.get('room').toUpperCase();
+
+function firstGesture() {
+  safe(audio.initAudio);
+  safe(audio.setVolume, Number($('vol-music').value), Number($('vol-sfx').value));
+  if (S.screen === 'menu') safe(audio.playMusic, 'menu');
+}
+window.addEventListener('pointerdown', firstGesture, { once: true });
+window.addEventListener('keydown', firstGesture, { once: true });
+
+// --- networking (PeerJS; see net.js) ---
+function onNetClose(why) {
+  S.net = null;
+  S.level = null; S.lobby = null;
+  if (S.screen !== 'menu') {
+    show('menu');
+    $('menu-error').textContent = why === 'host-left' ? '房主離開了，房間已關閉' : '';
+  }
+  safe(audio.playMusic, 'menu');
+}
+function send(m) { if (S.net) S.net.send(m); }
+
+function setBusy(busy) {
+  for (const id of ['btn-create', 'btn-join']) $(id).disabled = busy;
+  if (busy) $('menu-error').textContent = '連線中…';
+}
+
+async function enter(how) {
+  if (S.net) return;
+  setBusy(true);
+  try {
+    const join = { t: 'join', name: myName(), char: prefChar() };
+    S.net = how === 'host'
+      ? await hostRoom(onMessage, onNetClose)
+      : await joinRoom($('join-code').value, onMessage, onNetClose);
+    S.net.send(join);
+    $('menu-error').textContent = '';
+  } catch (e) {
+    $('menu-error').textContent = e.message || '連線失敗，請再試一次';
+  } finally {
+    setBusy(false);
+  }
+}
+function myName() {
+  const n = $('name').value.trim() || '毛球';
+  localStorage.setItem('yb-name', n);
+  return n;
+}
+const prefChar = () => Number(localStorage.getItem('yb-char') || 0);
+
+$('btn-create').onclick = () => { safe(audio.sfx, 'click'); enter('host'); };
+$('btn-join').onclick = () => {
+  safe(audio.sfx, 'click');
+  if (cleanCode($('join-code').value).length !== 4) { $('menu-error').textContent = '請輸入 4 個字母的房間代碼'; return; }
+  enter('join');
+};
+$('join-code').addEventListener('keydown', e => { if (e.key === 'Enter') $('btn-join').click(); });
+$('name').addEventListener('keydown', e => { if (e.key === 'Enter') ($('join-code').value ? $('btn-join') : $('btn-create')).click(); });
+
+$('btn-copy').onclick = async () => {
+  const url = `${location.origin}${location.pathname}?room=${S.code}`;
+  try { await navigator.clipboard.writeText(url); toast('已複製邀請連結'); }
+  catch { prompt('把這個連結傳給朋友：', url); }
+};
+$('btn-start').onclick = () => { safe(audio.sfx, 'click'); send({ t: 'start', level: Number($('level-select').value) }); };
+$('btn-leave').onclick = $('btn-quit').onclick = () => {
+  const net = S.net; S.net = null; if (net) net.close();
+  S.level = null; S.lobby = null; show('menu'); safe(audio.playMusic, 'menu');
+  history.replaceState(null, '', location.pathname);
+};
+$('btn-resume').onclick = () => setPaused(false);
+$('btn-restart').onclick = () => { send({ t: 'restart' }); setPaused(false); };
+$('btn-to-lobby').onclick = () => { send({ t: 'lobby' }); setPaused(false); };
+for (const id of ['vol-music', 'vol-sfx']) {
+  $(id).oninput = () => safe(audio.setVolume, Number($('vol-music').value), Number($('vol-sfx').value));
+}
+
+// ---------------------------------------------------------------------------
+// Lobby
+
+function renderLobby() {
+  const L = S.lobby;
+  if (!L) return;
+  $('room-code').textContent = L.code;
+  $('share-hint').textContent = `把房間代碼 ${L.code} 或邀請連結傳給朋友（最多 4 人）`;
+  const me = L.players.find(p => p.id === S.myId);
+  const list = $('player-list');
+  list.innerHTML = '';
+  for (const p of L.players) {
+    const li = document.createElement('li');
+    li.className = 'player';
+    const cv = document.createElement('canvas');
+    cv.className = 'portrait'; cv.width = cv.height = 48;
+    safe(art.drawPortrait, cv.getContext('2d'), p.char, 0, 0, 48, 0);
+    const nm = document.createElement('span'); nm.className = 'pname'; nm.textContent = p.name;
+    li.append(cv, nm);
+    if (p.id === L.host) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = '房主'; li.append(t); }
+    if (p.id === S.myId) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = '你'; li.append(t); }
+    list.append(li);
+  }
+  const picker = $('char-picker');
+  picker.innerHTML = '';
+  CHARS.forEach((c, i) => {
+    const b = document.createElement('button');
+    b.className = 'char';
+    const taken = L.players.some(p => p.char === i && p.id !== S.myId);
+    if (me && me.char === i) b.classList.add('selected');
+    if (taken) { b.classList.add('taken'); b.disabled = true; }
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    safe(art.drawPortrait, cv.getContext('2d'), i, 0, 0, 64, 0);
+    const s = document.createElement('span'); s.textContent = c.name;
+    b.title = c.desc || '';
+    b.append(cv, s);
+    b.onclick = () => { localStorage.setItem('yb-char', i); send({ t: 'char', char: i }); safe(audio.sfx, 'click'); };
+    picker.append(b);
+  });
+  const host = L.host === S.myId;
+  $('host-controls').classList.toggle('hidden', !host);
+  $('wait-host').classList.toggle('hidden', host);
+  const sel = $('level-select');
+  if (sel.options.length !== L.levels.length) {
+    sel.innerHTML = L.levels.map((n, i) => `<option value="${i}">第 ${i + 1} 關：${n}</option>`).join('');
+  }
+  if (L.finished) toast('全部過關了！太厲害了 🎉', 5000);
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+
+function onMessage(m) {
+  switch (m.t) {
+    case 'welcome':
+      S.myId = m.id; S.code = m.code;
+      history.replaceState(null, '', `?room=${m.code}`);
+      $('menu-error').textContent = '';
+      break;
+    case 'error':
+      $('menu-error').textContent = m.msg;
+      if (m.fatal && S.net) { const n = S.net; S.net = null; n.close(); }
+      break;
+    case 'lobby': {
+      const wasInGame = S.lobby && S.lobby.inGame;
+      S.lobby = m;
+      if (!m.inGame) {
+        if (S.screen !== 'lobby') { show('lobby'); safe(audio.playMusic, m.finished ? 'victory' : 'menu'); }
+        S.level = null;
+        renderLobby();
+      } else if (S.level) {
+        // player list changed mid-game
+        for (const p of m.players) S.level.players[p.id] = { name: p.name, char: p.char };
+      }
+      if (!wasInGame && m.inGame && S.screen === 'lobby' && !S.level) renderLobby();
+      break;
+    }
+    case 'level': startLevel(m); break;
+    case 'snap':
+      S.snaps.push({ time: performance.now(), s: m.s });
+      if (S.snaps.length > 30) S.snaps.splice(0, S.snaps.length - 30);
+      break;
+    case 'events': for (const e of m.list) onGameEvent(e); break;
+    case 'event':
+      if (m.e === 'join') { toast(`${m.name} 加入了`); safe(audio.sfx, 'join'); }
+      if (m.e === 'leave') { toast(`${m.name} 離開了`); safe(audio.sfx, 'leave'); }
+      break;
+    case 'finished':
+      safe(audio.playMusic, 'victory');
+      toast(`全部過關！總共失誤 ${m.deaths} 次`, 6000);
+      break;
+    case 'emote': S.emotes.set(m.id, { e: m.e, until: performance.now() + 2000 }); break;
+    case 'pong': S.rtt = Math.round(performance.now() - m.ts); send({ t: 'rtt', ms: S.rtt }); break;
+  }
+}
+
+setInterval(() => send({ t: 'ping', ts: performance.now() }), 2000);
+
+function startLevel(m) {
+  const lv = parseLevel(m.def);
+  const players = {};
+  for (const p of m.players) players[p.id] = { name: p.name, char: p.char };
+  S.level = { index: m.index, total: m.total, def: m.def, lv, players, tileCache: null };
+  S.snaps = [];
+  S.ropes = [];
+  S.lastPhase = 'play';
+  S.camInit = false;
+  show('game');
+  $('hud-level').textContent = `第 ${m.index + 1}/${m.total} 關：${m.def.name}`;
+  safe(audio.playMusic, lv.theme);
+  toast(m.def.hint || m.def.name, 6000);
+}
+
+function onGameEvent(e) {
+  const me = e.id === S.myId;
+  const near = { volume: me ? 1 : 0.55 };
+  switch (e.e) {
+    case 'jump': safe(audio.sfx, 'jump', near); safe(art.spawnEffect, 'dust', e.x, e.y + 13); break;
+    case 'land': safe(audio.sfx, 'land', near); safe(art.spawnEffect, 'dust', e.x, e.y + 13); break;
+    case 'grab': safe(audio.sfx, 'grab', near); break;
+    case 'release': safe(audio.sfx, 'release', near); break;
+    case 'taut': safe(audio.sfx, 'taut', { volume: 0.5 }); break;
+    case 'climb': safe(audio.sfx, 'climb', near); break;
+    case 'spring': safe(audio.sfx, 'spring'); safe(art.spawnEffect, 'spark', e.x, e.y + 13); break;
+    case 'button': safe(audio.sfx, 'button'); break;
+    case 'door': safe(audio.sfx, 'door'); break;
+    case 'checkpoint': safe(audio.sfx, 'checkpoint'); safe(art.spawnEffect, 'spark', e.x, e.y); toast('存檔點！'); break;
+    case 'death': safe(audio.sfx, 'death'); safe(art.spawnEffect, 'poof', e.x, e.y); break;
+    case 'respawn': safe(audio.sfx, 'respawn'); S.ropes = []; break;
+    case 'win':
+      safe(audio.sfx, 'win');
+      for (let i = 0; i < 6; i++) safe(art.spawnEffect, 'confetti', e.x + (i - 3) * 20, e.y);
+      toast('過關！🎉', 3000);
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Input: keyboard + gamepad
+
+const keys = new Set();
+const tapped = new Set();   // keys pressed since the last poll (so a quick tap is never lost)
+const KEYMAP = {
+  l: ['ArrowLeft', 'KeyA'], r: ['ArrowRight', 'KeyD'], u: ['ArrowUp', 'KeyW'], d: ['ArrowDown', 'KeyS'],
+  j: ['Space', 'ArrowUp', 'KeyW', 'KeyZ'], g: ['ShiftLeft', 'ShiftRight', 'KeyK', 'KeyX'],
+};
+window.addEventListener('keydown', e => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+  if (S.screen === 'game') {
+    if (e.code === 'Escape') { setPaused(!S.paused); e.preventDefault(); return; }
+    if (/^Digit[1-4]$/.test(e.code)) send({ t: 'emote', e: ['❤️', '👍', '❗', '😂'][Number(e.code[5]) - 1] });
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+  }
+  keys.add(e.code);
+  tapped.add(e.code);
+});
+window.addEventListener('keyup', e => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+
+let lastSent = '', lastSentAt = 0;
+function pollInput() {
+  const k = { l: false, r: false, u: false, d: false, j: false, g: false };
+  if (!S.paused) {
+    for (const [name, codes] of Object.entries(KEYMAP)) k[name] = codes.some(c => keys.has(c) || tapped.has(c));
+    for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
+      if (!gp) continue;
+      const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0, b = i => gp.buttons[i] && gp.buttons[i].pressed;
+      k.l ||= ax < -0.4 || b(14); k.r ||= ax > 0.4 || b(15);
+      k.u ||= ay < -0.5 || b(12); k.d ||= ay > 0.5 || b(13);
+      k.j ||= b(0); k.g ||= b(1) || b(2) || b(5) || b(7);
+    }
+  }
+  tapped.clear();
+  const s = JSON.stringify(k);
+  const now = performance.now();
+  if (s !== lastSent || now - lastSentAt > 250) {
+    send({ t: 'input', k });
+    lastSent = s; lastSentAt = now;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Interpolation
+
+const INTERP_DELAY = 60; // ms
+
+function sampleState(now) {
+  const snaps = S.snaps;
+  if (!snaps.length) return null;
+  const t = now - INTERP_DELAY;
+  let a = snaps[0], b = snaps[snaps.length - 1];
+  for (let i = snaps.length - 1; i > 0; i--) {
+    if (snaps[i - 1].time <= t) { a = snaps[i - 1]; b = snaps[i]; break; }
+  }
+  if (t >= b.time) a = b;
+  const k = a === b ? 0 : Math.max(0, Math.min(1, (t - a.time) / (b.time - a.time)));
+  const sa = a.s, sb = b.s;
+  const byId = new Map(sa.players.map(p => [p[0], p]));
+  const players = sb.players.map(pb => {
+    const pa = byId.get(pb[0]) || pb;
+    const info = S.level.players[pb[0]] || { name: '?', char: 0 };
+    // no smoothing across teleports (respawn)
+    const jump = Math.abs(pa[1] - pb[1]) > 200 || Math.abs(pa[2] - pb[2]) > 200;
+    const kk = jump ? 1 : k;
+    return {
+      id: pb[0], x: lerp(pa[1], pb[1], kk), y: lerp(pa[2], pb[2], kk), vx: pb[3], vy: pb[4],
+      facing: pb[5], state: pb[6], w: 22, h: 26, char: info.char, name: info.name, isMe: pb[0] === S.myId,
+    };
+  });
+  return {
+    s: sb, players,
+    movers: sb.movers.map((m, i) => { const ma = sa.movers[i] || m; return [lerp(ma[0], m[0], k), lerp(ma[1], m[1], k)]; }),
+  };
+}
+const lerp = (a, b, k) => a + (b - a) * k;
+
+// ---------------------------------------------------------------------------
+// Visual yarn (verlet, collides with tiles; gameplay uses the straight-line length)
+
+const ROPE_N = 12;
+function updateRopes(st, dt) {
+  const ps = st.players, links = st.s.links;
+  while (S.ropes.length > links.length) S.ropes.pop();
+  for (let i = 0; i < links.length; i++) {
+    const a = ps[i], b = ps[i + 1];
+    if (!a || !b) continue;
+    const ax = a.x + 11, ay = a.y + 15, bx = b.x + 11, by = b.y + 15;
+    let r = S.ropes[i];
+    if (!r || r.a !== a.id || r.b !== b.id) {
+      r = S.ropes[i] = { a: a.id, b: b.id, pts: [] };
+      for (let j = 0; j < ROPE_N; j++) {
+        const k = j / (ROPE_N - 1);
+        const x = lerp(ax, bx, k), y = lerp(ay, by, k);
+        r.pts.push({ x, y, px: x, py: y });
+      }
+    }
+    const len = links[i];
+    const seg = len / (ROPE_N - 1);
+    const pts = r.pts;
+    const g = 900 * dt * dt;
+    for (let j = 1; j < ROPE_N - 1; j++) {
+      const p = pts[j];
+      const vx = (p.x - p.px) * 0.98, vy = (p.y - p.py) * 0.98;
+      p.px = p.x; p.py = p.y;
+      p.x += vx; p.y += vy + g;
+    }
+    pts[0].x = ax; pts[0].y = ay; pts[ROPE_N - 1].x = bx; pts[ROPE_N - 1].y = by;
+    for (let it = 0; it < 10; it++) {
+      for (let j = 0; j < ROPE_N - 1; j++) {
+        const p = pts[j], q = pts[j + 1];
+        const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 0.001;
+        if (d <= seg) continue;
+        const diff = (d - seg) / d;
+        const pinP = j === 0, pinQ = j + 1 === ROPE_N - 1;
+        const wp = pinP ? 0 : (pinQ ? 1 : 0.5), wq = pinQ ? 0 : (pinP ? 1 : 0.5);
+        p.x += dx * diff * wp; p.y += dy * diff * wp;
+        q.x -= dx * diff * wq; q.y -= dy * diff * wq;
+      }
+      for (let j = 1; j < ROPE_N - 1; j++) collidePoint(pts[j]);
+    }
+    const d = Math.hypot(bx - ax, by - ay);
+    r.tension = Math.max(0, Math.min(1, (d / len - 0.75) / 0.25));
+    r.ca = CHARS[a.char] ? CHARS[a.char].color : '#fff';
+    r.cb = CHARS[b.char] ? CHARS[b.char].color : '#fff';
+  }
+}
+
+function collidePoint(p) {
+  const lv = S.level.lv;
+  const tx = Math.floor(p.x / TILE), ty = Math.floor(p.y / TILE);
+  if (tx < 0 || ty < 0 || tx >= lv.w || ty >= lv.h) return;
+  if (lv.tiles[ty * lv.w + tx] !== T_SOLID) return;
+  // push out along the shallowest axis
+  const l = p.x - tx * TILE, r = (tx + 1) * TILE - p.x, u = p.y - ty * TILE, d = (ty + 1) * TILE - p.y;
+  const m = Math.min(l, r, u, d);
+  if (m === u) p.y = ty * TILE - 0.1; else if (m === d) p.y = (ty + 1) * TILE + 0.1;
+  else if (m === l) p.x = tx * TILE - 0.1; else p.x = (tx + 1) * TILE + 0.1;
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  canvas.style.width = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+  S.dpr = dpr;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function buildTileCache() {
+  const L = S.level, lv = L.lv;
+  const cv = document.createElement('canvas');
+  cv.width = lv.w * TILE; cv.height = lv.h * TILE;
+  const c = cv.getContext('2d');
+  const type = v => v === T_SOLID ? 'solid' : v === T_ONEWAY ? 'oneway' : v === T_SPIKES ? 'spikes' : null;
+  const at = (x, y) => (x < 0 || y < 0 || x >= lv.w || y >= lv.h) ? -1 : lv.tiles[y * lv.w + x];
+  for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
+    const v = at(x, y);
+    const t = type(v);
+    if (!t) continue;
+    const same = (xx, yy) => at(xx, yy) === v || (v === T_SOLID && at(xx, yy) === -1 && yy >= 0 && yy < lv.h);
+    const mask = (same(x, y - 1) ? 1 : 0) | (same(x + 1, y) ? 2 : 0) | (same(x, y + 1) ? 4 : 0) | (same(x - 1, y) ? 8 : 0);
+    safe(art.drawTile, c, t, x * TILE, y * TILE, mask, lv.theme, 0);
+  }
+  L.tileCache = cv;
+}
+
+function updateCamera(st, dt, vw, vh) {
+  const ps = st.players;
+  if (!ps.length) return;
+  const lv = S.level.lv;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of ps) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x + p.w);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y + p.h);
+  }
+  if (keys.has('Tab')) {   // hold Tab: whole-level overview
+    const sc = Math.min(vw / (lv.w * TILE), (vh - 40) / (lv.h * TILE));
+    const cam = S.cam, f = 1 - Math.exp(-dt * 8);
+    cam.x += (lv.w * TILE / 2 - cam.x) * f; cam.y += (lv.h * TILE / 2 - cam.y) * f; cam.scale += (sc - cam.scale) * f;
+    return;
+  }
+  const base = Math.max(0.6, Math.min(2.4, vh / (15 * TILE)));
+  const needW = (maxX - minX) + 12 * TILE, needH = (maxY - minY) + 8 * TILE;
+  let scale = Math.min(base, vw / needW, vh / needH);
+  scale = Math.max(base * 0.55, scale);
+  // keep the whole level height visible if it is short
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2 - 1 * TILE;
+  const cam = S.cam;
+  if (!S.camInit) { cam.x = cx; cam.y = cy; cam.scale = scale; S.camInit = true; }
+  const f = 1 - Math.exp(-dt * 5);
+  cam.x += (cx - cam.x) * f; cam.y += (cy - cam.y) * f; cam.scale += (scale - cam.scale) * (1 - Math.exp(-dt * 2));
+  // clamp to the level
+  const halfW = vw / cam.scale / 2, halfH = vh / cam.scale / 2;
+  const W = lv.w * TILE, H = lv.h * TILE;
+  cam.x = W > 2 * halfW ? Math.max(halfW, Math.min(W - halfW, cam.x)) : W / 2;
+  cam.y = H > 2 * halfH ? Math.max(halfH, Math.min(H - halfH + 2 * TILE, cam.y)) : H / 2;
+}
+
+let lastFrame = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  lastFrame = now;
+  const t = now / 1000;
+  const W = canvas.width, H = canvas.height, dpr = S.dpr;
+  const vw = W / dpr, vh = H / dpr;
+
+  if (S.screen === 'menu') drawLogo(t);
+  if (S.screen !== 'game' || !S.level) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    safe(art.drawBackground, ctx, vw, vh, t * 20, 0, 'yarnroom', t);
+    return;
+  }
+
+  pollInput();
+  const st = sampleState(now);
+  const L = S.level, lv = L.lv;
+  if (!L.tileCache) buildTileCache();
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  if (!st) { safe(art.drawBackground, ctx, vw, vh, 0, 0, lv.theme, t); return; }
+  updateCamera(st, dt, vw, vh);
+  updateRopes(st, dt);
+  const cam = S.cam;
+  safe(art.drawBackground, ctx, vw, vh, cam.x, cam.y, lv.theme, t);
+
+  // world transform
+  const sc = cam.scale;
+  ctx.setTransform(dpr * sc, 0, 0, dpr * sc, dpr * (vw / 2 - cam.x * sc), dpr * (vh / 2 - cam.y * sc));
+
+  // props behind players
+  const s = st.s;
+  if (lv.goal) safe(art.drawProp, ctx, 'goal', lv.goal.x, lv.goal.y, lv.goal.w, lv.goal.h, {}, lv.theme, t);
+  lv.checkpoints.forEach((c, i) => {
+    if (c.start) return;
+    safe(art.drawProp, ctx, 'checkpoint', c.x, c.y, c.w, c.h, { active: i <= s.cp }, lv.theme, t);
+  });
+  lv.hooks.forEach((h, i) => safe(art.drawProp, ctx, 'hook', h.x, h.y, h.w, h.h, { used: !!s.hooks[i] }, lv.theme, t));
+  lv.doors.forEach((d, i) => safe(art.drawProp, ctx, 'door', d.x, d.y, d.w, d.h, { open: s.doors[i] || 0, id: d.id }, lv.theme, t));
+
+  ctx.drawImage(L.tileCache, 0, 0);
+
+  lv.buttons.forEach((b, i) => safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, { pressed: !!s.buttons[i], id: b.id }, lv.theme, t));
+  lv.springs.forEach((sp, i) => safe(art.drawProp, ctx, 'spring', sp.x, sp.y, sp.w, sp.h, { squash: s.springs[i] || 0 }, lv.theme, t));
+  lv.movers.forEach((m, i) => {
+    const p = st.movers[i] || [m.x, m.y];
+    safe(art.drawProp, ctx, 'platform', p[0], p[1], m.w, m.h, {}, lv.theme, t);
+  });
+
+  // yarn behind the critters
+  for (const r of S.ropes) safe(art.drawRope, ctx, r.pts, r.tension || 0, r.ca, r.cb, t);
+  for (const p of st.players) {
+    if (p.state === 'dead') continue;
+    safe(art.drawPlayer, ctx, p, t);
+  }
+  safe(art.drawEffects, ctx, dt, t);
+
+  // emotes
+  ctx.textAlign = 'center';
+  ctx.font = '22px system-ui, sans-serif';
+  for (const p of st.players) {
+    const em = S.emotes.get(p.id);
+    if (em && em.until > now) ctx.fillText(em.e, p.x + 11, p.y - 30 - 6 * Math.sin((em.until - now) / 120));
+  }
+
+  // dead overlay
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (s.phase === 'dead') {
+    ctx.fillStyle = 'rgba(40, 20, 30, 0.25)';
+    ctx.fillRect(0, 0, vw, vh);
+  }
+  if (s.phase !== S.lastPhase) S.lastPhase = s.phase;
+
+  $('hud-deaths').textContent = `失誤 ${s.deaths}`;
+  $('hud-players').textContent = `${st.players.length} 人　${S.rtt} ms`;
+}
+requestAnimationFrame(frame);
+
+function drawLogo(t) {
+  const lc = $('logo');
+  const c = lc.getContext('2d');
+  c.clearRect(0, 0, lc.width, lc.height);
+  safe(art.drawLogo, c, lc.width / 2, lc.height / 2, 1, t);
+}
+
+show('menu');
