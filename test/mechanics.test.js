@@ -83,3 +83,70 @@ test('rising dye drowns the team, and restarts below the checkpoint', () => {
   run(g, 60);   // respawn
   assert.ok(g.dyeY > atDeath + 4 * TILE, 'dye went back down after respawn');
 });
+
+test('glossy walls cannot be grabbed, plain walls can', () => {
+  const mk = wall => {
+    const g = new Game({ name: 'g', map: ['......', '......', `.S..${wall}.`, `....${wall}.`, '######'] });
+    const p = g.addPlayer(1, 'a', 0);
+    p.x = 4 * TILE - 22 - 0.5; p.y = 2 * TILE + 10; p.vy = 0;   // in the air, touching the wall
+    g.setInput(1, { g: true }); g.step();
+    return !!p.anchor;
+  };
+  assert.equal(mk('#'), true);
+  assert.equal(mk('|'), false);
+});
+
+test('a conveyor belt carries you, holding on keeps you put', () => {
+  const g = new Game({ name: 'b', map: ['..........', '.S........', '>>>>>>>>>>'] });
+  const p = g.addPlayer(1, 'a', 0);
+  run(g, 5);
+  const x0 = p.x;
+  run(g, 30);
+  assert.ok(p.x > x0 + 40, 'carried right');
+  const x1 = p.x;
+  run(g, 30, { 1: { g: true } });
+  assert.ok(Math.abs(p.x - x1) < 3, 'holding the belt');
+});
+
+test('pop-up needles kill only while out', () => {
+  const g = new Game({ name: 'n', map: ['.....', '.S.!.', '#####'], needles: { period: 2, out: 0.5 } });
+  const p = g.addPlayer(1, 'a', 0);
+  p.x = 3 * TILE + 5;
+  g.time = 1.2;  run(g, 10);           // in the "in" half of the cycle
+  assert.equal(g.phase, 'play');
+  run(g, 60);                          // cycle comes round: out
+  assert.equal(g.phase, 'dead');
+});
+
+test("'!a' doors shut while the plate is held", () => {
+  const g = new Game({ name: 'x', map: ['....A.', '.Sa.A.', '######'], doors: { A: '!a' } });
+  const p = g.addPlayer(1, 'a', 0);
+  const d = g.lv.doors[0];
+  run(g, 5);
+  assert.equal(d.open, 1);
+  p.x = g.lv.buttons[0].x; run(g, 30);
+  assert.equal(d.open, 0);
+});
+
+test('a lift rises only while its plate is held and comes back down', () => {
+  const g = new Game({ name: 'l', map: ['..........', '..........', '..........', '.Sa.......', '##########'],
+    movers: [{ path: [[6, 3], [6, 0]], w: 2, speed: 100, when: 'a' }] });
+  const p = g.addPlayer(1, 'a', 0);
+  const m = g.lv.movers[0];
+  run(g, 30);
+  assert.equal(m.y, 3 * TILE);
+  p.x = g.lv.buttons[0].x; run(g, 40);
+  assert.ok(m.y < 2 * TILE, 'went up');
+  p.x = 0; run(g, 80);
+  assert.equal(m.y, 3 * TILE, 'came back');
+});
+
+test('moving scissors patrol their path', () => {
+  const g = new Game({ name: 'm', map: ['..........', '..........', '.S........', '##########'],
+    cutters: [{ path: [[2, 0], [7, 0]], speed: 100 }] });
+  g.addPlayer(1, 'a', 0);
+  const sc = g.lv.scissors[0];
+  run(g, 60);
+  assert.ok(sc.x > 2 * TILE + 50);
+  assert.ok(g.snapshot().cutters[0][0] > 2 * TILE);
+});

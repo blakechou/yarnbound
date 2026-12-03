@@ -243,7 +243,7 @@ function startLevel(m) {
   const lv = parseLevel(m.def);
   const players = {};
   for (const p of m.players) players[p.id] = { name: p.name, char: p.char };
-  S.level = { index: m.index, total: m.total, def: m.def, lv, players, tileCache: null };
+  S.level = { index: m.index, total: m.total, def: m.def, lv, players, tileCache: null, ...doorLabels(lv) };
   S.snaps = [];
   S.ropes = [];
   S.lastPhase = 'play';
@@ -263,6 +263,27 @@ function hearing(e) {
   return volume < 0.05 ? null : { volume, pan: Math.max(-1, Math.min(1, (e.x - c.x) / 500)) };
 }
 
+const LINK_COLORS = ['#e8604c', '#3a8fd9', '#e9b52c', '#8a5cd1', '#2fa37a', '#e46fb0', '#6b7a8f', '#c77a2e'];
+function doorLabels(lv) {
+  const order = lv.doors.map((d, i) => i).sort((a, b) => lv.doors[a].x - lv.doors[b].x || lv.doors[a].y - lv.doors[b].y);
+  const doorInfo = [];
+  order.forEach((di, k) => {
+    const d = lv.doors[di];
+    doorInfo[di] = { label: String(k + 1), color: LINK_COLORS[k % LINK_COLORS.length],
+      invert: d.needs.every(g => g.every(t => t[0] === '!')) };
+  });
+  const lifts = lv.movers.map((m, i) => (m.when || m.riders) ? { color: LINK_COLORS[(order.length + i) % LINK_COLORS.length] } : null);
+  const buttonInfo = lv.buttons.map(b => {
+    const labels = [], colors = [];
+    lv.doors.forEach((d, di) => {
+      if (d.needs.some(g => g.some(t => t.replace('!', '') === b.id))) { labels.push(doorInfo[di].label); colors.push(doorInfo[di].color); }
+    });
+    lv.movers.forEach((m, i) => { if (m.when && m.when.includes(b.id)) { labels.push('↑'); colors.push(lifts[i].color); } });
+    return { label: labels.join('·') || '?', color: colors[0] || '#999999' };
+  });
+  return { doorInfo, buttonInfo, lifts };
+}
+
 function onGameEvent(e) {
   const me = e.id === S.myId;
   const near = { volume: me ? 1 : 0.55 };
@@ -279,6 +300,7 @@ function onGameEvent(e) {
     case 'crumble': { const v = hearing(e); if (v) safe(audio.sfx, 'crumble', v); safe(art.spawnEffect, 'dust', e.x, e.y); break; }
     case 'scissors': { const v = hearing(e); if (v) safe(audio.sfx, 'scissors', v); break; }
     case 'timer': safe(audio.sfx, 'timer', { volume: 0.7 }); break;
+    case 'needles': { const v = hearing(e); if (v) safe(audio.sfx, 'needles', { ...v, volume: v.volume * 0.6 }); break; }
     case 'checkpoint': safe(audio.sfx, 'checkpoint'); safe(art.spawnEffect, 'spark', e.x, e.y); toast('存檔點！'); break;
     case 'death': safe(audio.sfx, 'death'); safe(art.spawnEffect, 'poof', e.x, e.y); break;
     case 'respawn': safe(audio.sfx, 'respawn'); S.ropes = []; break;
@@ -365,6 +387,7 @@ function sampleState(now) {
   return {
     s: sb, players,
     movers: sb.movers.map((m, i) => { const ma = sa.movers[i] || m; return [lerp(ma[0], m[0], k), lerp(ma[1], m[1], k)]; }),
+    cutters: (sb.cutters || []).map((c, i) => { if (!c) return null; const ca = (sa.cutters && sa.cutters[i]) || c; return [lerp(ca[0], c[0], k), lerp(ca[1], c[1], k)]; }),
   };
 }
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -451,18 +474,30 @@ function buildTileCache() {
   const cv = document.createElement('canvas');
   cv.width = lv.w * TILE; cv.height = lv.h * TILE;
   const c = cv.getContext('2d');
-  const type = v => v === T_SOLID ? 'solid' : v === T_ONEWAY ? 'oneway' : v === T_SPIKES ? 'spikes' : null;
-  const at = (x, y) => (x < 0 || y < 0 || x >= lv.w || y >= lv.h) ? -1 : lv.tiles[y * lv.w + x];
+  // tile kind as the art draws it: solid / slick (can't grab) / belt / oneway / spikes
+  const kindAt = (x, y) => {
+    if (x < 0 || y < 0 || x >= lv.w || y >= lv.h) return -1;
+    const i = y * lv.w + x, v = lv.tiles[i];
+    if (v === T_SOLID) return lv.crumbleAt.has(i) ? 'crumble' : lv.slick[i] ? 'slick' : lv.belt[i] ? 'belt' : 'solid';
+    return v === T_ONEWAY ? 'oneway' : v === T_SPIKES ? 'spikes' : null;
+  };
   for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
-    if (lv.crumbleAt.has(y * lv.w + x)) continue;   // paper blocks are drawn live
-    const v = at(x, y);
-    const t = type(v);
-    if (!t) continue;
-    const same = (xx, yy) => at(xx, yy) === v || (v === T_SOLID && at(xx, yy) === -1 && yy >= 0 && yy < lv.h);
+    const t = kindAt(x, y);
+    if (!t || t === 'crumble') continue;   // paper blocks are drawn live
+    const same = (xx, yy) => kindAt(xx, yy) === t || (t !== 'oneway' && t !== 'spikes' && kindAt(xx, yy) === -1 && yy >= 0 && yy < lv.h);
     const mask = (same(x, y - 1) ? 1 : 0) | (same(x + 1, y) ? 2 : 0) | (same(x, y + 1) ? 4 : 0) | (same(x - 1, y) ? 8 : 0);
     safe(art.drawTile, c, t, x * TILE, y * TILE, mask, lv.theme, 0);
   }
   L.tileCache = cv;
+  // conveyor runs (one prop per horizontal run of same-direction belt tiles)
+  L.belts = [];
+  for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
+    const d = lv.belt[y * lv.w + x];
+    if (!d || (x > 0 && lv.belt[y * lv.w + x - 1] === d)) continue;
+    let n = 1;
+    while (x + n < lv.w && lv.belt[y * lv.w + x + n] === d) n++;
+    L.belts.push({ x: x * TILE, y: y * TILE, w: n * TILE, dir: d });
+  }
   // paper blocks: one small pre-rendered tile per neighbour mask
   const isCr = (x, y) => lv.crumbleAt.has(y * lv.w + x) && x >= 0 && x < lv.w;
   const sprites = new Map();
@@ -555,7 +590,7 @@ function frame(now) {
   });
   lv.hooks.forEach((h, i) => safe(art.drawProp, ctx, 'hook', h.x, h.y, h.w, h.h, { used: !!s.hooks[i] }, lv.theme, t));
   lv.doors.forEach((d, i) => safe(art.drawProp, ctx, 'door', d.x, d.y, d.w, d.h,
-    { open: s.doors[i] || 0, id: d.id, timer: (s.timers && s.timers[i]) || 0 }, lv.theme, t));
+    { open: s.doors[i] || 0, id: L.doorInfo[i].label, ...L.doorInfo[i], timer: (s.timers && s.timers[i]) || 0 }, lv.theme, t));
 
   ctx.drawImage(L.tileCache, 0, 0);
 
@@ -571,17 +606,25 @@ function frame(now) {
   });
 
   lv.buttons.forEach((b, i) => safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, {
-    pressed: !!s.buttons[i], id: b.id,
+    pressed: !!s.buttons[i], id: L.buttonInfo[i].label, ...L.buttonInfo[i],
     need: (s.needs && s.needs[i]) || b.need || 1, count: (s.counts && s.counts[i]) || 0,
   }, lv.theme, t));
   lv.springs.forEach((sp, i) => safe(art.drawProp, ctx, 'spring', sp.x, sp.y, sp.w, sp.h, { squash: s.springs[i] || 0 }, lv.theme, t));
   lv.movers.forEach((m, i) => {
     const p = st.movers[i] || [m.x, m.y];
-    safe(art.drawProp, ctx, 'platform', p[0], p[1], m.w, m.h, {}, lv.theme, t);
+    const lift = L.lifts[i];
+    safe(art.drawProp, ctx, 'platform', p[0], p[1], m.w, m.h,
+      !lift ? {} : m.riders
+        ? { lift: true, color: lift.color, count: (s.loads && s.loads[i] && s.loads[i][0]) || 0, need: (s.loads && s.loads[i] && s.loads[i][1]) || 1,
+            active: !!(s.loads && s.loads[i] && s.loads[i][0] >= s.loads[i][1]) }
+        : { lift: true, color: lift.color, active: [...m.when].some(id => lv.buttons.some((b, bi) => b.id === id && s.buttons[bi])) }, lv.theme, t);
   });
+  for (const bt of L.belts || []) safe(art.drawProp, ctx, 'belt', bt.x, bt.y, bt.w, TILE, { dir: bt.dir, speed: lv.beltSpeed }, lv.theme, t);
+  lv.needles.forEach((n, i) => safe(art.drawProp, ctx, 'needles', n.x, n.y, TILE, TILE, { out: (s.needles && s.needles[i]) || 0 }, lv.theme, t));
   lv.scissors.forEach((sc, i) => {
     const k = s.scissors ? s.scissors[i] : 1;
-    safe(art.drawProp, ctx, 'scissors', sc.x, sc.y, sc.w, sc.h, { open: k === -1 ? 0 : k, deadly: k === -1 }, lv.theme, t);
+    const pos = st.cutters[i] || [sc.x, sc.y];
+    safe(art.drawProp, ctx, 'scissors', pos[0], pos[1], sc.w, sc.h, { open: k === -1 ? 0 : k, deadly: k === -1 }, lv.theme, t);
   });
   lv.winds.forEach(wz => safe(art.drawProp, ctx, 'wind', wz.x, wz.y, wz.w, wz.h, { fx: wz.fx, fy: wz.fy }, lv.theme, t));
   if (s.dye != null) safe(art.drawDye, ctx, s.dye, lv.w * TILE, lv.h * TILE, lv.theme, t);

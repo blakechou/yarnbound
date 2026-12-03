@@ -274,6 +274,7 @@ function sfxChannel(volume, pan) {
 export function sfx(name, opts) {
   try {
     if (!audioCtx || !effectsBus) return;
+    if (name === 'belt') return;
     const options = opts && typeof opts === 'object' ? opts : {};
     const channel = sfxChannel(clamp(options.volume === undefined ? 1 : options.volume), clamp(options.pan, -1, 1));
     if (!channel) return;
@@ -301,6 +302,8 @@ export function sfx(name, opts) {
       case 'wind': noise(channel, now, .48, .1, 2100); glide(channel, 720, 310, now, .42, .045, 'sine'); break;
       case 'dye': glide(channel, 190, 82, now, .22, .11, 'sine'); tone(channel, 430, now + .045, .08, .035, 'sine'); noise(channel, now + .02, .13, .04, 520); break;
       case 'timer': tone(channel, 760, now, .095, .07, 'sine', .002, .07); tone(channel, 380, now + .012, .11, .025, 'triangle'); break;
+      case 'needles': glide(channel, 920, 3100, now, .12, .085, 'triangle'); tone(channel, 2260, now + .045, .18, .06, 'sine', .002, .13); noise(channel, now + .025, .07, .035, 6800); break;
+      case 'lift': glide(channel, 118, 176, now, .48, .075, 'sine'); tone(channel, 236, now + .04, .5, .035, 'triangle', .03, .2); noise(channel, now, .42, .025, 720); break;
       default: break;
     }
   } catch (_) { /* no-op */ }

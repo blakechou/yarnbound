@@ -191,3 +191,35 @@ The engine draws its live state with `drawProp('crumble', …)` on top while it 
 // liquid with a wavy animated top edge, bubbles. (World px; ctx already transformed.)
 export function drawDye(ctx, surfaceY, worldW, worldH, theme, t) {}
 ```
+
+---
+
+# Version 3 (adds to v2; every existing function keeps its name and arguments)
+
+## New tile types for `drawTile(ctx, type, x, y, mask, theme, t)` (cached like other tiles)
+
+- `'slick'` — a glossy, coated card wall that critters **cannot grab**. Same collision as solid, so
+  it must read as "solid, but slippery": shiny highlight streaks, a smooth lacquered look, a cooler
+  tint than the theme's normal solid. Players must tell it apart from `'solid'` at a glance.
+- `'belt'` — a conveyor belt block (a ribbon/fabric belt on rollers). Its moving surface is drawn
+  live by `drawProp('belt', …)` on top; the cached tile is the body (rollers, frame).
+
+## New / extended props: `drawProp(ctx, kind, x, y, w, h, state, theme, t)`
+
+- `'belt'`: `{ dir: -1 | 1, speed }` x,y,w,h = one horizontal run of belt tiles (w = n × 32, h = 32).
+  Animate the top surface moving in direction `dir` at `speed` px/s (chevrons/stitches sliding along).
+- `'needles'`: `{ out: 0..1 }` 32 × 32 cell: a row of big sewing needles/pins that pop up from the
+  floor (bottom of the cell). `out` 0 = hidden (show a slot/holes with a small warning mark),
+  1 = fully out and deadly (≥ 0.6 deadly). Make "about to come out" readable.
+- `'button'` and `'door'` now also get `{ label: '1', color: '#rrggbb', invert: bool }`. Draw the
+  **label** (not `id`) on both, and use **color** clearly on both (plate face / door badge & frame
+  stripe) so players can match a plate to the door it opens. A plate may control several doors:
+  then `label` is like `'1·2'`. `invert` on a door = it is open by default and a plate SHUTS it
+  (show a small crossed/"no" mark next to the label). `label` may be `'↑'` for a plate that runs a lift.
+- `'platform'` may now get `{ lift: true, color, active: bool }`: a lift that moves only while its
+  plate is held. Show the color and an indicator (lit when `active`).
+- `'scissors'` unchanged, but may now move (the engine just passes new x,y each frame).
+
+## New sfx
+
+`'needles'` (a quick metallic shing), `'belt'` (not needed, may be a no-op), `'lift'` (soft whirr).

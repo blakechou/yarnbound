@@ -19,6 +19,8 @@ const THEMES = Object.freeze({
 const tileCache = new Map();
 const particles = [];
 const TAU = Math.PI * 2;
+const BELT_DASH = Object.freeze([3, 4]);
+const NO_DASH = Object.freeze([]);
 
 function finite(value, fallback = 0) {
   const n = Number(value);
@@ -64,6 +66,10 @@ function mixColor(a, b, amount = 0.5) {
   const bb = hexRgb(b);
   const m = clamp(amount);
   return `rgb(${Math.round(aa[0] + (bb[0] - aa[0]) * m)},${Math.round(aa[1] + (bb[1] - aa[1]) * m)},${Math.round(aa[2] + (bb[2] - aa[2]) * m)})`;
+}
+
+function colorOf(value, fallback) {
+  return /^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value) : fallback;
 }
 
 function withState(ctx, draw) {
@@ -335,6 +341,37 @@ function paintTile(ctx, type, x, y, mask, theme) {
     ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + 4, y + 9); ctx.lineTo(x + 27, y + 8); ctx.stroke();
     return;
   }
+  if (type === 'slick') {
+    const cool = mixColor(p.tile, '#62b9dc', .52);
+    const coolLight = mixColor(p.paper, '#b9efff', .58);
+    ctx.fillStyle = 'rgba(20,29,40,.28)'; ctx.fillRect(x + 3, y + 3, 29, 29);
+    ctx.fillStyle = cool; ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = coolLight; ctx.fillRect(x + 3, y + 3, 26, 26);
+    ctx.strokeStyle = 'rgba(39,91,116,.42)'; ctx.lineWidth = 1;
+    for (let i = -1; i < 4; i += 1) { ctx.beginPath(); ctx.moveTo(x + i * 12, y + 30); ctx.lineTo(x + i * 12 + 20, y + 2); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,255,255,.88)'; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(x + 5, y + 24); ctx.lineTo(x + 18, y + 6); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x + 19, y + 24); ctx.lineTo(x + 27, y + 13); ctx.stroke();
+    ctx.strokeStyle = p.edge; ctx.lineWidth = 2.3;
+    if (!up) { ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.lineTo(x + 32, y + 1); ctx.stroke(); }
+    if (!right) { ctx.beginPath(); ctx.moveTo(x + 31, y); ctx.lineTo(x + 31, y + 32); ctx.stroke(); }
+    if (!down) { ctx.beginPath(); ctx.moveTo(x + 32, y + 31); ctx.lineTo(x, y + 31); ctx.stroke(); }
+    if (!left) { ctx.beginPath(); ctx.moveTo(x + 1, y + 32); ctx.lineTo(x + 1, y); ctx.stroke(); }
+    return;
+  }
+  if (type === 'belt') {
+    ctx.fillStyle = 'rgba(24,23,32,.26)'; ctx.fillRect(x + 2, y + 3, 30, 29);
+    ctx.fillStyle = mixColor(p.tile, '#303946', .48); ctx.fillRect(x, y + 3, TILE, 27);
+    ctx.fillStyle = mixColor(p.paper, '#28323d', .6); ctx.fillRect(x + 1, y + 5, 30, 14);
+    ctx.strokeStyle = p.edge; ctx.lineWidth = 2.2;
+    if (!up) { ctx.beginPath(); ctx.moveTo(x, y + 3); ctx.lineTo(x + 32, y + 3); ctx.stroke(); }
+    if (!right) { ctx.beginPath(); ctx.moveTo(x + 31, y + 3); ctx.lineTo(x + 31, y + 30); ctx.stroke(); }
+    if (!down) { ctx.beginPath(); ctx.moveTo(x + 32, y + 30); ctx.lineTo(x, y + 30); ctx.stroke(); }
+    if (!left) { ctx.beginPath(); ctx.moveTo(x + 1, y + 30); ctx.lineTo(x + 1, y + 3); ctx.stroke(); }
+    for (const rx of [7, 25]) { ctx.fillStyle = p.accent; ctx.beginPath(); ctx.arc(x + rx, y + 23, 4, 0, TAU); ctx.fill(); ctx.stroke(); ctx.fillStyle = p.edge; ctx.beginPath(); ctx.arc(x + rx, y + 23, 1.3, 0, TAU); ctx.fill(); }
+    ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + 4, y + 7); ctx.lineTo(x + 28, y + 7); ctx.stroke();
+    return;
+  }
   const fragile = type === 'crumble';
   ctx.fillStyle = 'rgba(25,22,30,.22)'; ctx.fillRect(x + 3, y + 3, 29, 29);
   ctx.fillStyle = fragile ? '#d6a66d' : p.tile; ctx.fillRect(x, y, TILE, TILE);
@@ -359,7 +396,7 @@ function paintTile(ctx, type, x, y, mask, theme) {
 export function drawTile(ctx, type, x, y, mask, theme, t) {
   try {
     if (!contextOK(ctx)) return;
-    const safeType = ['solid', 'oneway', 'spikes', 'crumble'].includes(type) ? type : 'solid';
+    const safeType = ['solid', 'oneway', 'spikes', 'crumble', 'slick', 'belt'].includes(type) ? type : 'solid';
     const safeTheme = themeOf(theme);
     const safeMask = Math.max(0, Math.min(15, Math.floor(finite(mask)))) | 0;
     const xx = finite(x); const yy = finite(y);
@@ -520,13 +557,15 @@ export function drawProp(ctx, kind, x, y, w, h, state, theme, t) {
       if (kind === 'crumble') drawCrumbleState(ctx, xx, yy, ww, hh, clamp(s.shake), !!s.gone, time, p);
       else if (kind === 'checkpoint') drawCheckpoint(ctx, xx, yy, ww, hh, !!s.active, time);
       else if (kind === 'goal') drawGoal(ctx, xx, yy, ww, hh, time);
-      else if (kind === 'button') drawButton(ctx, xx, yy, ww, hh, !!s.pressed, s.id, s.need, s.count);
-      else if (kind === 'door') drawDoor(ctx, xx, yy, ww, hh, clamp(s.open), s.id, p, clamp(s.timer));
+      else if (kind === 'button') drawButton(ctx, xx, yy, ww, hh, !!s.pressed, s.label === undefined ? s.id : s.label, s.color, s.need, s.count);
+      else if (kind === 'door') drawDoor(ctx, xx, yy, ww, hh, clamp(s.open), s.label === undefined ? s.id : s.label, s.color, !!s.invert, p, clamp(s.timer));
       else if (kind === 'spring') drawSpring(ctx, xx, yy, ww, hh, clamp(s.squash), time);
-      else if (kind === 'platform') drawPlatform(ctx, xx, yy, ww, hh, p);
+      else if (kind === 'platform') drawPlatform(ctx, xx, yy, ww, hh, p, !!s.lift, s.color, !!s.active);
       else if (kind === 'hook') drawHook(ctx, xx, yy, ww, hh, !!s.used, time);
       else if (kind === 'scissors') drawScissors(ctx, xx, yy, ww, hh, clamp(s.open), !!s.deadly, time);
       else if (kind === 'wind') drawWind(ctx, xx, yy, ww, hh, finite(s.fx), finite(s.fy), time);
+      else if (kind === 'belt') drawBelt(ctx, xx, yy, ww, hh, finite(s.dir, 1), finite(s.speed), time, p);
+      else if (kind === 'needles') drawNeedles(ctx, xx, yy, ww, hh, clamp(s.out), time, p);
       else drawPlatform(ctx, xx, yy, ww, Math.min(hh, 12), p);
     });
   } catch (_) { /* no-op */ }
@@ -559,30 +598,40 @@ function drawGoal(ctx, x, y, w, h, t) {
   for (let i = 0; i < 3; i += 1) { const a = t * .8 + i * TAU / 3; ctx.beginPath(); ctx.arc(x + w / 2 + Math.cos(a) * w * .34, y + h / 2 + Math.sin(a) * h * .34, 2.4, 0, TAU); ctx.fill(); }
 }
 
-function drawButton(ctx, x, y, w, h, pressed, id, needValue, countValue) {
+function drawButton(ctx, x, y, w, h, pressed, labelValue, colorValue, needValue, countValue) {
   const need = Math.max(1, Math.floor(finite(needValue, 1))); const count = Math.max(0, Math.min(need, Math.floor(finite(countValue))));
   const lift = pressed ? Math.min(3, h * .45) : 0;
+  const color = colorOf(colorValue, pressed ? '#67bd88' : '#ef7569');
+  const label = String(labelValue || '').slice(0, 5);
   ctx.fillStyle = 'rgba(30,25,35,.25)'; roundRect(ctx, x + 2, y + h - 1, w, 5, 2); ctx.fill();
-  ctx.fillStyle = pressed ? '#67bd88' : '#ef7569'; ctx.strokeStyle = '#342d38'; ctx.lineWidth = need >= 2 ? 2.8 : 2.2; roundRect(ctx, x + 1, y + lift, w - 2, Math.max(4, h - lift), 3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = pressed ? mixColor(color, '#ffffff', .22) : color; ctx.strokeStyle = '#342d38'; ctx.lineWidth = need >= 2 ? 2.8 : 2.2; roundRect(ctx, x + 1, y + lift, w - 2, Math.max(4, h - lift), 3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff8e5'; ctx.strokeStyle = 'rgba(38,32,42,.65)'; ctx.lineWidth = 2.2; ctx.font = `900 ${Math.max(6, Math.min(9, h * .75))}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (label) { ctx.strokeText(label, x + w / 2, y + lift + (h - lift) / 2); ctx.fillText(label, x + w / 2, y + lift + (h - lift) / 2); }
   if (need >= 2) {
     const r = Math.max(1.4, Math.min(2.4, (w - 8) / (need * 2.7))); const gap = (w - 8) / need;
-    for (let i = 0; i < need; i += 1) { ctx.fillStyle = i < count ? '#fff1a4' : 'rgba(57,45,52,.32)'; ctx.beginPath(); ctx.arc(x + 4 + gap * (i + .5), y + lift + Math.max(2, (h - lift) / 2), r, 0, TAU); ctx.fill(); }
-    if (h >= 11) { ctx.fillStyle = '#332b37'; ctx.font = '800 7px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(`${count}/${need}`, x + w / 2, y - 1); }
-  } else { ctx.fillStyle = '#fff6dc'; ctx.font = '800 7px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(id || '').slice(0, 2), x + w / 2, y + lift + (h - lift) / 2); }
+    for (let i = 0; i < need; i += 1) { ctx.fillStyle = i < count ? '#fff1a4' : 'rgba(57,45,52,.42)'; ctx.beginPath(); ctx.arc(x + 4 + gap * (i + .5), y - 3, r, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = '#fff6dc'; ctx.strokeStyle = '#342d38'; ctx.lineWidth = 2; ctx.font = '800 7px system-ui,sans-serif'; ctx.textBaseline = 'bottom'; ctx.strokeText(`${count}/${need}`, x + w / 2, y - 5); ctx.fillText(`${count}/${need}`, x + w / 2, y - 5);
+  }
 }
 
-function drawDoor(ctx, x, y, w, h, open, id, p, timer) {
+function drawDoor(ctx, x, y, w, h, open, labelValue, colorValue, invert, p, timer) {
   const visibleH = h * (1 - open);
+  const color = colorOf(colorValue, p.accent);
+  const label = String(labelValue || '').slice(0, 5);
   ctx.fillStyle = 'rgba(30,25,35,.22)'; roundRect(ctx, x + 3, y + 3, w, h, 4); ctx.fill();
   ctx.strokeStyle = p.edge; ctx.lineWidth = 3; roundRect(ctx, x, y, w, h, 4); ctx.stroke();
   ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, visibleH); ctx.clip();
   ctx.fillStyle = p.paper; ctx.fillRect(x + 3, y, w - 6, h);
   ctx.strokeStyle = p.top; ctx.lineWidth = 3;
   for (let xx = x + 7; xx < x + w; xx += 8) { ctx.beginPath(); ctx.moveTo(xx, y); ctx.lineTo(xx, y + h); ctx.stroke(); }
+  ctx.fillStyle = color; ctx.fillRect(x + 3, y, Math.min(5, Math.max(3, w * .18)), h);
   ctx.restore();
   const badgeY = y + Math.max(9, Math.min(h - 9, visibleH - 9));
-  ctx.fillStyle = p.accent; ctx.strokeStyle = p.edge; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + w / 2, badgeY, 6, 0, TAU); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = p.edge; ctx.font = '800 7px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(id || '').slice(0, 2), x + w / 2, badgeY);
+  const badgeW = Math.max(13, Math.min(w - 4, 8 + label.length * 5));
+  ctx.fillStyle = color; ctx.strokeStyle = p.edge; ctx.lineWidth = 1.5; roundRect(ctx, x + (w - badgeW) / 2, badgeY - 6, badgeW, 12, 5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff8e5'; ctx.strokeStyle = 'rgba(38,32,42,.7)'; ctx.lineWidth = 2; ctx.font = '900 7px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (label) { ctx.strokeText(label, x + w / 2, badgeY); ctx.fillText(label, x + w / 2, badgeY); }
+  if (invert) { const mx = Math.min(x + w - 4, x + w / 2 + badgeW / 2 + 4); const my = badgeY - 7; ctx.fillStyle = '#fff4d2'; ctx.strokeStyle = p.edge; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(mx, my, 4.5, 0, TAU); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(mx - 3, my + 3); ctx.lineTo(mx + 3, my - 3); ctx.stroke(); }
   if (timer > 0) { const r = Math.min(10, w * .3); const cy = y + Math.min(h - r - 3, 13); ctx.strokeStyle = 'rgba(255,255,255,.58)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x + w / 2, cy, r, -.5 * Math.PI, 1.5 * Math.PI); ctx.stroke(); ctx.strokeStyle = '#ffdf67'; ctx.beginPath(); ctx.arc(x + w / 2, cy, r, -.5 * Math.PI, -.5 * Math.PI + TAU * timer); ctx.stroke(); }
 }
 
@@ -594,11 +643,42 @@ function drawSpring(ctx, x, y, w, h, squash, t) {
   ctx.fillStyle = 'rgba(255,239,184,.35)'; ctx.fillRect(x + 5, top + 1, w - 10, 1);
 }
 
-function drawPlatform(ctx, x, y, w, h, p) {
+function drawPlatform(ctx, x, y, w, h, p, lift = false, colorValue, active = false) {
+  const color = colorOf(colorValue, p.accent);
   ctx.fillStyle = 'rgba(37,29,41,.25)'; roundRect(ctx, x + 3, y + 4, w, h, 3); ctx.fill();
   ctx.fillStyle = p.paper; ctx.strokeStyle = p.edge; ctx.lineWidth = 2.5; roundRect(ctx, x, y, w, h, 3); ctx.fill(); ctx.stroke();
-  ctx.strokeStyle = p.top; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x + 5, y + 3); ctx.lineTo(x + w - 5, y + 2); ctx.stroke();
-  for (let xx = x + 16; xx < x + w; xx += 32) { ctx.fillStyle = p.accent; ctx.strokeStyle = p.edge; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(xx, y + h / 2, 2.5, 0, TAU); ctx.fill(); ctx.stroke(); }
+  ctx.strokeStyle = lift ? color : p.top; ctx.lineWidth = lift ? 3 : 1.5; ctx.beginPath(); ctx.moveTo(x + 5, y + 3); ctx.lineTo(x + w - 5, y + 2); ctx.stroke();
+  for (let xx = x + 16; xx < x + w; xx += 32) { ctx.fillStyle = lift ? color : p.accent; ctx.strokeStyle = p.edge; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(xx, y + h / 2, 2.5, 0, TAU); ctx.fill(); ctx.stroke(); }
+  if (lift) { const ix = x + w - 7; const iy = y + h / 2; ctx.fillStyle = active ? '#eaff9a' : '#4d5960'; ctx.strokeStyle = p.edge; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(ix, iy, 3.2, 0, TAU); ctx.fill(); ctx.stroke(); if (active) { ctx.strokeStyle = color; ctx.globalAlpha = .55; ctx.beginPath(); ctx.arc(ix, iy, 5.5, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; } }
+}
+
+function drawBelt(ctx, x, y, w, h, dirValue, speedValue, t, p) {
+  const dir = dirValue < 0 ? -1 : 1;
+  const speed = Math.min(640, Math.abs(speedValue));
+  const top = y + Math.max(3, h * .12); const bandH = Math.max(7, Math.min(13, h * .42));
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.fillStyle = mixColor(p.paper, '#202a34', .62); ctx.fillRect(x, top, w, bandH);
+  ctx.strokeStyle = p.edge; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x + w, top); ctx.moveTo(x, top + bandH); ctx.lineTo(x + w, top + bandH); ctx.stroke();
+  const step = 16; const offset = ((t * speed * dir) % step + step) % step;
+  ctx.strokeStyle = mixColor(p.accent, '#ffffff', .2); ctx.lineWidth = 2; ctx.lineJoin = 'round';
+  for (let xx = x - step + offset; xx < x + w + step; xx += step) { const cy = top + bandH / 2; ctx.beginPath(); ctx.moveTo(xx - dir * 4, cy - 3); ctx.lineTo(xx + dir * 1, cy); ctx.lineTo(xx - dir * 4, cy + 3); ctx.stroke(); }
+  ctx.setLineDash(BELT_DASH); ctx.lineDashOffset = -t * speed * dir; ctx.strokeStyle = 'rgba(255,255,255,.42)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, top + 2); ctx.lineTo(x + w, top + 2); ctx.stroke(); ctx.setLineDash(NO_DASH);
+  ctx.restore();
+}
+
+function drawNeedles(ctx, x, y, w, h, out, t, p) {
+  const baseY = y + h - 4; const rise = Math.max(0, h - 8) * out;
+  if (out > .25) { ctx.fillStyle = `rgba(239,73,78,${.05 + out * .13 + Math.sin(t * 15) * .025})`; ctx.fillRect(x + 2, y + 2, w - 4, h - 4); }
+  ctx.fillStyle = mixColor(p.tile, '#202832', .55); ctx.strokeStyle = p.edge; ctx.lineWidth = 1.8; roundRect(ctx, x + 2, baseY - 2, w - 4, 6, 2); ctx.fill(); ctx.stroke();
+  for (let i = 0; i < 3; i += 1) {
+    const nx = x + w * (.24 + i * .26); const tipY = baseY - rise - (i === 1 ? 2 : 0) * out;
+    if (out <= .015) { ctx.fillStyle = '#1f2932'; ctx.beginPath(); ctx.ellipse(nx, baseY, 2.2, 1.1, 0, 0, TAU); ctx.fill(); continue; }
+    ctx.fillStyle = out >= .6 ? '#fff2e0' : '#d8e6e9'; ctx.strokeStyle = '#303641'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(nx - 2.2, baseY); ctx.lineTo(nx - 1.3, tipY + 5); ctx.lineTo(nx, tipY); ctx.lineTo(nx + 1.3, tipY + 5); ctx.lineTo(nx + 2.2, baseY); ctx.closePath(); ctx.fill(); ctx.stroke();
+    if (out > .45) { ctx.fillStyle = '#52616b'; ctx.beginPath(); ctx.ellipse(nx, tipY + 5.5, 1, 2, 0, 0, TAU); ctx.fill(); }
+  }
+  if (out >= .6) { ctx.fillStyle = '#ef4e50'; ctx.fillRect(x + 4, baseY + 1, w - 8, 2); }
+  if (out < .6) { const wx = x + w - 7; const wy = y + 7; ctx.fillStyle = out > .18 ? '#ff7c68' : '#f2cd58'; ctx.strokeStyle = p.edge; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(wx, wy - 5); ctx.lineTo(wx + 5, wy + 4); ctx.lineTo(wx - 5, wy + 4); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = p.edge; ctx.font = '900 7px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', wx, wy + 1); }
 }
 
 function drawHook(ctx, x, y, w, h, used, t) {

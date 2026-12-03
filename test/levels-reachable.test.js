@@ -9,7 +9,7 @@ import { LEVELS } from '../public/shared/levels.js';
 
 function fresh(li) {
   const g = new Game(LEVELS[li], li); const p = g.addPlayer(1, 'bot', 0);
-  g.lv.scissors = []; g.lv.rise = null; g.dyeY = null;
+  g.lv.scissors = []; g.lv.needles = []; g.lv.rise = null; g.dyeY = null;
   return { g, p };
 }
 function hookAt(g, tx, ty) { return g.lv.hooks.find(h => h.x === tx * TILE && h.y === ty * TILE); }
@@ -53,7 +53,7 @@ function wallClimb(li, from, goal, dir) {
 }
 // keep running toward dir (paper bridges: never stop)
 function walkTo(li, from, goal, dir) {
-  return trySeq(li, (g, p) => standAt(g, p, ...from), () => ({ [dirKey(dir)]: true }), goal, 400);
+  return trySeq(li, (g, p) => standAt(g, p, ...from), () => ({ [dirKey(dir)]: true }), goal, 900);
 }
 const onHook = (tx, ty) => (g, p) => p.anchor && p.anchor.hook && p.anchor.hook.x === tx * TILE && p.anchor.hook.y === ty * TILE;
 const onGroundIn = (x0, x1, yTop) => (g, p) => p.vy >= 0 && g.standingOn(p) && p.x + 11 >= x0 * TILE && p.x + 11 < (x1 + 1) * TILE && Math.abs(p.y + 26 - yTop * TILE) < 3;
@@ -79,11 +79,27 @@ const checks = [
   ...hookLine(L(2), [45, 48], 14, 1),
   [L(2), 'L2 hook(48,14) -> ledge 51', () => hookTo(L(2), [48, 14], onGroundIn(51, 58, 17), 1)],
   ...chain(L(2), [[[57, 17], 15, 1, 61, 62], [[61, 15], 13, 1, 65, 66], [[65, 13], 11, 1, 69, 70], [[69, 11], 9, 1, 73, 80]]),
-  [L(2), 'L2 paper bridge D', () => walkTo(L(2), [79, 9], onGroundIn(95, 111, 9), 1)],
+  [L(2), 'L2 paper bridge D', () => walkTo(L(2), [79, 9], onGroundIn(95, 124, 9), 1)],
+  [L(2), 'L2 ledge -> hook(128,6)', () => groundTo(L(2), [123, 9], onHook(128, 6), 1)],
+  ...hookLine(L(2), [128, 131], 6, 1),
+  [L(2), 'L2 hook(131,6) -> hook(134,4)', () => hookTo(L(2), [131, 6], onHook(134, 4), 1)],
+  ...hookLine(L(2), [134, 137, 140], 4, 1),
+  [L(2), 'L2 hook(140,4) -> paper island', () => hookTo(L(2), [140, 4], onGroundIn(143, 144, 7), 1)],
+  [L(2), 'L2 paper island -> hook(147,4)', () => groundTo(L(2), [143, 7], onHook(147, 4), 1)],
+  [L(2), 'L2 hook(147,4) -> goal ledge', () => hookTo(L(2), [147, 4], onGroundIn(150, 169, 7), 1)],
   // 3 一起踩
-  ...chain(L(3), [[[32, 15], 13, 1, 34, 36], [[76, 15], 13, 1, 79, 81]]),
+  ...chain(L(3), [[[28, 15], 13, 1, 31, 33], [[76, 15], 13, 1, 79, 81]]),
+  [L(3), 'L3 riding lift -> roof', () => trySeq(L(3), (g, p) => standAt(g, p, 99, 14), f => (f < 260 ? {} : { r: true }), onGroundIn(102, 135, 7), 500)],
+  [L(3), 'L3 roof -> backwards belt -> goal floor', () => walkTo(L(3), [134, 7], onGroundIn(161, 189, 11), 1)],
   // 4 剪刀工坊
-  [L(4), 'L4 paper floor', () => walkTo(L(4), [72, 16], onGroundIn(96, 121, 16), 1)],
+  [L(4), 'L4 paper floor', () => walkTo(L(4), [72, 16], onGroundIn(96, 134, 16), 1)],
+  [L(4), 'L4 belt', () => walkTo(L(4), [99, 16], onGroundIn(129, 134, 16), 1)],
+  [L(4), 'L4 climb wall (top 12)', () => wallClimb(L(4), [132, 16], onGroundIn(135, 146, 12), 1)],
+  [L(4), 'L4 over the pins and down', () => walkTo(L(4), [145, 12], onGroundIn(147, 159, 16), 1)],
+  [L(4), 'L4 spring past the glossy wall', () => groundTo(L(4), [154, 16], onGroundIn(161, 175, 9), 1)],
+  [L(4), 'L4 ledge -> hook(179,6)', () => groundTo(L(4), [174, 9], onHook(179, 6), 1)],
+  ...hookLine(L(4), [179, 182, 185, 188, 191, 194], 6, 1),
+  [L(4), 'L4 hook(194,6) -> goal ledge', () => hookTo(L(4), [194, 6], onGroundIn(196, 215, 9), 1)],
   // 5 起風了
   ...chain(L(5), [[[18, 19], 19, 1, 22, 26], [[25, 19], 19, 1, 29, 33], [[32, 19], 19, 1, 36, 40], [[39, 19], 19, 1, 41, 48]]),
   [L(5), 'L5 updraft -> high ledge', () => groundTo(L(5), [44, 19], onGroundIn(49, 60, 6), 1)],
@@ -92,45 +108,102 @@ const checks = [
   [L(5), 'L5 hook(76,8) -> ledge 78', () => hookTo(L(5), [76, 8], onGroundIn(78, 88, 10), 1)],
   [L(5), 'L5 tailwind long jump', () => groundTo(L(5), [86, 10], onGroundIn(97, 110, 10), 1)],
   ...chain(L(5), [[[108, 10], 8, 1, 111, 129]]),
-  // 6 染缸高塔
+  [L(5), 'L5 three updrafts', () => rideUpdrafts(L(5), [127, 8], onGroundIn(150, 165, 5))],
+  [L(5), 'L5 paper bridge in the gale', () => walkTo(L(5), [164, 5], onGroundIn(181, 199, 5), 1)],
+  // 6 染缸高塔 (rows +30)
   ...chain(L(6), [
-    [[4, 67], 65, 1, 7, 11], [[9, 65], 63, 1, 13, 17], [[15, 63], 61, 1, 19, 23], [[21, 61], 59, 1, 23, 27],
-    [[25, 59], 57, -1, 16, 20], [[18, 57], 55, -1, 8, 14],
-    [[11, 55], 48, 1, 15, 24],                                   // spring
-    [[16, 48], 46, -1, 10, 12], [[11, 46], 44, -1, 5, 7], [[6, 44], 42, 1, 9, 11], [[10, 42], 40, -1, 4, 6], [[5, 40], 38, 1, 9, 20],
+    [[4, 97], 95, 1, 7, 11], [[9, 95], 93, 1, 13, 17], [[15, 93], 91, 1, 19, 23], [[21, 91], 89, 1, 23, 27],
+    [[25, 89], 87, -1, 16, 20], [[18, 87], 85, -1, 8, 14],
+    [[11, 85], 78, 1, 15, 24],                                   // spring
+    [[16, 78], 76, -1, 10, 12], [[11, 76], 74, -1, 5, 7], [[6, 74], 72, 1, 9, 11], [[10, 72], 70, -1, 4, 6], [[5, 70], 68, 1, 9, 20],
   ]),
-  [L(6), 'L6 ledge -> hook(23,35)', () => groundTo(L(6), [19, 38], onHook(23, 35), 1)],
-  [L(6), 'L6 hook(23,35) -> hook(20,33)', () => hookTo(L(6), [23, 35], onHook(20, 33), -1)],
-  [L(6), 'L6 hook(20,33) -> hook(17,31)', () => hookTo(L(6), [20, 33], onHook(17, 31), -1)],
-  [L(6), 'L6 hook(17,31) -> ledge 31', () => hookTo(L(6), [17, 31], onGroundIn(2, 14, 31), -1)],
+  [L(6), 'L6 ledge -> hook(23,65)', () => groundTo(L(6), [19, 68], onHook(23, 65), 1)],
+  [L(6), 'L6 hook(23,65) -> hook(20,63)', () => hookTo(L(6), [23, 65], onHook(20, 63), -1)],
+  [L(6), 'L6 hook(20,63) -> hook(17,61)', () => hookTo(L(6), [20, 63], onHook(17, 61), -1)],
+  [L(6), 'L6 hook(17,61) -> ledge 61', () => hookTo(L(6), [17, 61], onGroundIn(2, 14, 61), -1)],
   ...chain(L(6), [
-    [[5, 31], 29, 1, 8, 11], [[10, 29], 27, -1, 3, 6], [[4, 27], 25, 1, 8, 11], [[10, 25], 23, -1, 3, 6], [[4, 23], 21, 1, 8, 13],
-    [[11, 21], 19, 1, 15, 24], [[15, 19], 12, 1, 19, 27],      // last: spring
+    [[5, 61], 59, 1, 8, 11], [[10, 59], 57, -1, 3, 6], [[4, 57], 55, 1, 8, 11], [[10, 55], 53, -1, 3, 6], [[4, 53], 51, 1, 8, 13],
+    [[11, 51], 49, 1, 15, 24], [[15, 49], 42, 1, 19, 27],      // last: spring
+    [[20, 42], 40, -1, 13, 17], [[14, 40], 38, -1, 7, 11], [[8, 38], 36, -1, 2, 5],   // belts
   ]),
-  // 7 風暴之塔
+  [L(6), 'L6 ledge -> hook(9,33)', () => groundTo(L(6), [4, 36], onHook(9, 33), 1)],
+  [L(6), 'L6 hook(9,33) -> hook(12,31)', () => hookTo(L(6), [9, 33], onHook(12, 31), 1)],
+  [L(6), 'L6 hook(12,31) -> hook(15,29)', () => hookTo(L(6), [12, 31], onHook(15, 29), 1)],
+  [L(6), 'L6 hook(15,29) -> hook(18,27)', () => hookTo(L(6), [15, 29], onHook(18, 27), 1)],
+  [L(6), 'L6 hook(18,27) -> ledge 27', () => hookTo(L(6), [18, 27], onGroundIn(20, 27, 27), 1)],
+  ...chain(L(6), [
+    [[21, 27], 25, -1, 15, 17], [[16, 25], 23, -1, 10, 12], [[11, 23], 21, -1, 5, 7], [[6, 21], 19, 1, 9, 16],
+    [[13, 19], 12, 1, 18, 27],                                   // spring to the goal
+  ]),
+  // 7 風暴之塔 (rows +36)
   ...chain(L(7), [
-    [[4, 61], 59, 1, 7, 11], [[9, 59], 57, 1, 13, 17], [[15, 57], 55, 1, 19, 23], [[21, 55], 53, 1, 25, 29],
-    [[27, 53], 51, -1, 18, 22], [[20, 51], 49, 1, 24, 31],
+    [[4, 97], 95, 1, 7, 11], [[9, 95], 93, 1, 13, 17], [[15, 93], 91, 1, 19, 23], [[21, 91], 89, 1, 25, 29],
+    [[27, 89], 87, -1, 18, 22], [[20, 87], 85, 1, 24, 31],
   ]),
-  [L(7), 'L7 spring -> hook(24,41)', () => groundTo(L(7), [27, 49], onHook(24, 41), -1)],
-  [L(7), 'L7 hook(24,41) -> hook(21,39)', () => hookTo(L(7), [24, 41], onHook(21, 39), -1)],
-  [L(7), 'L7 hook(21,39) -> hook(18,37)', () => hookTo(L(7), [21, 39], onHook(18, 37), -1)],
-  [L(7), 'L7 hook(18,37) -> ledge 37', () => hookTo(L(7), [18, 37], onGroundIn(2, 15, 37), -1)],
+  [L(7), 'L7 spring -> hook(24,77)', () => groundTo(L(7), [27, 85], onHook(24, 77), -1)],
+  [L(7), 'L7 hook(24,77) -> hook(21,75)', () => hookTo(L(7), [24, 77], onHook(21, 75), -1)],
+  [L(7), 'L7 hook(21,75) -> hook(18,73)', () => hookTo(L(7), [21, 75], onHook(18, 73), -1)],
+  [L(7), 'L7 hook(18,73) -> ledge 73', () => hookTo(L(7), [18, 73], onGroundIn(2, 15, 73), -1)],
   ...chain(L(7), [
-    [[5, 37], 35, 1, 8, 11], [[10, 35], 33, -1, 3, 6], [[4, 33], 31, 1, 8, 11], [[10, 31], 29, -1, 3, 6], [[4, 29], 27, 1, 8, 13],
-    [[11, 27], 25, 1, 14, 16], [[15, 25], 25, 1, 20, 23],
+    [[5, 73], 71, 1, 8, 11], [[10, 71], 69, -1, 3, 6], [[4, 69], 67, 1, 8, 11], [[10, 67], 65, -1, 3, 6], [[4, 65], 63, 1, 8, 13],
+    [[11, 63], 61, 1, 14, 16], [[15, 61], 61, 1, 20, 23],
   ]),
-  [L(7), 'L7 lift top -> hook(21,14)', () => trySeqLift(L(7))],
-  [L(7), 'L7 hook(21,14) -> hook(18,12) in wind', () => hookTo(L(7), [21, 14], onHook(18, 12), -1)],
-  [L(7), 'L7 hook(18,12) -> hook(15,10) in wind', () => hookTo(L(7), [18, 12], onHook(15, 10), -1)],
-  [L(7), 'L7 hook(15,10) -> ledge 12', () => hookTo(L(7), [15, 10], onGroundIn(2, 12, 12), -1)],
-  [L(7), 'L7 spring -> goal', () => groundTo(L(7), [5, 12], onGroundIn(12, 21, 5), 1)],
+  [L(7), 'L7 lift top -> hook(21,50)', () => trySeqLift(L(7))],
+  [L(7), 'L7 hook(21,50) -> hook(18,48) in wind', () => hookTo(L(7), [21, 50], onHook(18, 48), -1)],
+  [L(7), 'L7 hook(18,48) -> hook(15,46) in wind', () => hookTo(L(7), [18, 48], onHook(15, 46), -1)],
+  [L(7), 'L7 hook(15,46) -> ledge 48', () => hookTo(L(7), [15, 46], onGroundIn(2, 12, 48), -1)],
+  ...chain(L(7), [[[5, 48], 41, 1, 12, 21], [[20, 41], 39, 1, 24, 29]]),
+  [L(7), 'L7 belt -> hook(27,36)', () => groundTo(L(7), [26, 39], onHook(27, 36), 1)],
+  [L(7), 'L7 hook(27,36) -> hook(24,34) in wind', () => hookTo(L(7), [27, 36], onHook(24, 34), -1)],
+  [L(7), 'L7 hook(24,34) -> hook(21,32) in wind', () => hookTo(L(7), [24, 34], onHook(21, 32), -1)],
+  [L(7), 'L7 hook(21,32) -> hook(18,30) in wind', () => hookTo(L(7), [21, 32], onHook(18, 30), -1)],
+  [L(7), 'L7 hook(18,30) -> ledge 30', () => hookTo(L(7), [18, 30], onGroundIn(2, 15, 30), -1)],
+  [L(7), 'L7 updraft -> high ledge', () => updraftTo(L(7), [6, 30], onGroundIn(5, 14, 10))],
+  ...chain(L(7), [[[13, 10], 8, 1, 17, 29]]),
 ];
+// cross a row of updrafts: move right in bursts, pausing to rise in each column
+function rideUpdrafts(li, from, goal) {
+  for (const go of [14, 18, 22, 26]) for (const pause of [20, 35, 50, 70])
+    if (trySeq(li, (g, p) => standAt(g, p, ...from), f => ({ r: f % (go + pause) < go }), goal, 900)) return true;
+  return false;
+}
+// walk left into an updraft by the left wall, ride it up, then steer right
+function updraftTo(li, from, goal) {
+  for (const wait of [40, 60, 80, 100, 120, 150]) for (const back of [10, 20, 40])
+    if (trySeq(li, (g, p) => standAt(g, p, ...from), f => (f < back ? { l: true } : f < back + wait ? {} : { r: true }), goal, 400)) return true;
+  return false;
+}
 function trySeqLift(li) {
   // stand on the lift when it is at the top, jump left
   for (let jf = 0; jf <= 30; jf += 2) for (const holdJ of [6, 12, 25])
     if (trySeq(li, (g, p) => { const m = g.lv.movers[0]; m.s = m.len; m.dir = -1; g.updateMovers(); p.x = m.x + 40; p.y = m.y - 26.5; },
-      f => ({ l: true, j: f >= jf && f < jf + holdJ, g: f >= jf + 6 }), onHook(21, 14))) return true;
+      f => ({ l: true, j: f >= jf && f < jf + holdJ, g: f >= jf + 6 }), onHook(21, li === L(7) ? 50 : 14))) return true;
   return false;
 }
 for (const [, name, fn] of checks) test(name, () => assert.ok(fn(), `${name} is not reachable`));
+
+// two players on one strand of yarn (120 px) must be able to hold every AND pair of plates
+test('every AND gate can be held by two players', () => {
+  LEVELS.forEach((def, li) => {
+    const g = new Game(def, li);
+    for (const d of g.lv.doors) for (const group of d.needs) {
+      const ids = group.filter(t => t[0] !== '!');
+      for (const a of ids) for (const c of ids) {
+        const A = g.lv.buttons.find(b => b.id === a), B = g.lv.buttons.find(b => b.id === c);
+        assert.ok(A && B, `L${li + 1} door ${d.id}: plate ${a}/${c} missing`);
+        assert.ok(Math.hypot(A.x - B.x, A.y - B.y) <= 3.2 * TILE, `L${li + 1} door ${d.id}: plates ${a} and ${c} too far apart`);
+      }
+    }
+    for (const b of g.lv.buttons)
+      assert.ok(g.lv.doors.some(d => d.needs.some(gr => gr.some(t => t.replace('!', '') === b.id))) || g.lv.movers.some(m => m.when && m.when.includes(b.id)),
+        `L${li + 1} plate ${b.id} opens nothing`);
+  });
+});
+
+test('tower walls are glossy (no climbing the sides to the top)', () => {
+  for (const li of [L(6), L(7)]) {
+    const g = new Game(LEVELS[li], li), lv = g.lv;
+    for (let y = 0; y < lv.h; y++) for (const x of [0, 1, lv.w - 2, lv.w - 1])
+      assert.equal(lv.slick[y * lv.w + x], 1, `L${li + 1} wall (${x},${y})`);
+  }
+});

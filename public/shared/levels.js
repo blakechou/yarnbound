@@ -4,11 +4,18 @@
 //   G goal zone   J spring   o hook (grab in mid-air)   a..f button   A..F door
 //   x paper block that tears 0.55 s after someone stands on it (back 3.5 s later)
 //   K scissors (2×2, top-left cell): snap shut on a cycle, deadly while shut
-// Doors open while their buttons are pressed: doors: { A: 'a|b' } = a OR b,  'a+b' = a AND b.
+//   | glossy wall: solid but can't be grabbed (towers use it so nobody climbs the walls to the top)
+//   < > conveyor belt (solid, carries you left / right)    ! pop-up needles (out on a cycle)
+// Plates a..n, doors A B D E F H I L M N.
+// Doors open while their buttons are pressed: doors: { A: 'a|b' } = a OR b,  'a+b' = a AND b,
+//   '!a' = open unless a is pressed (stepping on a shuts it).
 // latch: ['A'] = once opened, the door stays open.
 // weights: { b: 3 } = plate b needs 3 critters on it (never more than are in the room).
 // timers: { A: 2 } = door A stays open 2 s after its plate is let go.
-// movers: moving one-way platforms, path in tiles (top-left), w in tiles, speed px/s.
+// movers: moving one-way platforms, path in tiles (top-left), w in tiles, speed px/s;
+//   when: 'a' makes it a lift that moves toward the path's end only while plate a is held.
+// cutters: [{ path, speed }] scissors that patrol a path while snapping.
+// needles: { period, out (fraction of the cycle they're out), wave (phase shift per column) }
 // scissors: { period, offsets: [fraction of a cycle per scissors, in reading order] }
 // winds: [{ x0, y0, x1, y1, fx, fy }] tile rect, push in px/s² (fy < 0 lifts; gravity is 1900)
 // rise: { start (row), speed (tiles/s), delay (s), gap (rows below the checkpoint) } rising dye
@@ -64,9 +71,9 @@ function level1() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. 碎紙小徑 — paper bridges tear under your feet: cross together, don't stop.
+// 2. 碎紙小徑 — paper bridges tear under your feet, pins pop up in a wave, a long swing.
 function level2() {
-  const b = builder(112, 25);
+  const b = builder(170, 25);
   b.rect(0, 17, 14, 24);
   b.set(3, 16, 'S');
   // A: a 10-tile paper bridge over a deep spike pit
@@ -90,95 +97,150 @@ function level2() {
   // D: the long paper bridge
   b.rect(81, 9, 94, 9, 'x');
   b.rect(81, 23, 94, 24); b.rect(81, 22, 94, 22, '^');
-  b.rect(95, 9, 111, 24);
-  b.rect(102, 5, 108, 8, 'G');
+  b.rect(95, 9, 124, 24);
+  b.set(97, 8, 'C');
+  // E: pins pop up in a wave that runs to the right — run with the gap
+  b.rect(102, 8, 117, 8, '!');
+  b.set(121, 8, 'C');
+  // F: hooks climbing over a pit, one paper island, more hooks
+  b.rect(125, 23, 149, 24); b.rect(125, 22, 149, 22, '^');
+  b.set(128, 6, 'o'); b.set(131, 6, 'o'); b.set(134, 4, 'o'); b.set(137, 4, 'o'); b.set(140, 4, 'o');
+  b.rect(143, 7, 144, 7, 'x');
+  b.set(147, 4, 'o');
+  b.rect(150, 7, 169, 24);
+  b.rect(159, 3, 166, 6, 'G');
   return {
     name: '碎紙小徑', theme: 'garden',
-    hint: '紙塊踩上去一下就會破！全隊要一起衝過去。掉下去的人沿毛線（↑）爬回來。',
+    hint: '紙塊踩上去一下就會破！全隊要一起衝過去。地上的針會一波一波冒出來，跟著空檔跑。',
+    needles: { period: 2.2, out: 0.45, wave: -0.06 },
     map: b.map(),
   };
 }
 
 // ---------------------------------------------------------------------------
-// 3. 一起踩 — weight plates (need several critters), timed gates, and an AND gate.
+// 3. 一起踩 — weight plates, timed gates, an AND gate, a lift, a plate that shuts a door,
+// and a belt full of pins. Needs 2+ players.
 function level3() {
-  const b = builder(112, 20);
-  b.rect(0, 15, 45, 19);
+  const b = builder(190, 22);
+  b.rect(0, 15, 45, 21);
   b.set(3, 14, 'S');
-  // Gate A: timed — step on a, then everyone runs through before it shuts
+  // gate 1: timed — step on a, then everyone runs through before it shuts
   b.set(6, 14, 'a');
   b.rect(13, 9, 13, 14, 'A'); b.rect(13, 0, 13, 8);
-  // Gate B: plate b needs two critters
+  // gate 2: plate b needs two critters
   b.set(18, 14, 'b');
   b.rect(22, 9, 22, 14, 'B'); b.rect(22, 0, 22, 8);
   b.set(25, 14, 'C');
-  // Gate C: two plates far apart, held at the same time
-  b.set(29, 14, 'c');
-  b.rect(34, 13, 36, 14);
-  b.set(35, 12, 'd');
+  // gate 3: two plates far apart, held at the same time
+  b.rect(31, 13, 33, 14);
+  b.set(30, 14, 'c');
+  b.set(32, 12, 'd');
   b.rect(41, 9, 41, 14, 'F'); b.rect(41, 0, 41, 8);
   b.set(43, 14, 'C');
   // spike pit on a moving platform
-  b.rect(46, 19, 65, 19); b.rect(46, 18, 65, 18, '^');
-  b.rect(66, 15, 111, 19);
-  // Gate D: everybody on plate e
+  b.rect(46, 21, 65, 21); b.rect(46, 20, 65, 20, '^');
+  b.rect(66, 15, 111, 21);
+  // gate 4: everybody on plate e
   b.set(68, 14, 'e');
   b.rect(72, 9, 72, 14, 'D'); b.rect(72, 0, 72, 8);
   b.set(75, 14, 'C');
-  // Gate E: plate f on a block, a short timer — the presser has to sprint
+  // gate 5: plate f on a block, a short timer — the presser has to sprint
   b.rect(79, 13, 81, 14);
   b.set(80, 12, 'f');
   b.rect(85, 9, 85, 14, 'E'); b.rect(85, 0, 85, 8);
-  b.rect(98, 11, 104, 14, 'G');
+  b.set(88, 14, 'C');
+  // a riding lift up a glossy wall: it only rises with the whole team on board
+  b.rect(102, 7, 111, 14, '|');
+  b.rect(112, 7, 135, 21);
+  b.set(110, 6, 'C');
+  // gate 6 opens with i (or j behind it); gate 7 SHUTS while i is held
+  b.set(119, 6, 'i');
+  b.rect(121, 1, 121, 6, 'H'); b.rect(121, 0, 121, 0);
+  b.set(122, 6, 'j');
+  b.rect(126, 1, 126, 6, 'I'); b.rect(126, 0, 126, 0);
+  b.set(133, 6, 'C');
+  // a belt running backwards, with pins, down to the goal
+  b.rect(136, 9, 160, 21);
+  b.rect(136, 9, 158, 9, '<');
+  b.set(141, 8, '!'); b.set(142, 8, '!'); b.set(147, 8, '!'); b.set(148, 8, '!'); b.set(153, 8, '!'); b.set(154, 8, '!');
+  b.rect(161, 11, 189, 21);
+  b.rect(176, 7, 183, 10, 'G');
   return {
     name: '一起踩', theme: 'rooftop',
-    hint: '有數字的按鈕要好幾個人一起踩。有時鐘的門只開幾秒，快跑！F 門要兩個人分頭踩（這關需要 2 人以上）。',
-    doors: { A: 'a', B: 'b', F: 'c+d', D: 'e', E: 'f' },
+    hint: '按鈕和門用數字和顏色配對。有點點的按鈕要好幾個人一起踩，有時鐘的門只開幾秒，電梯要全隊站上去才會升。這關需要 2 人以上。',
+    doors: { A: 'a', B: 'b', F: 'c+d', D: 'e', E: 'f', H: 'i|j', I: '!i' },
     latch: ['B', 'F', 'D'],
     weights: { b: 2, e: 4 },
     timers: { A: 2.2, E: 1.6 },
-    movers: [{ path: [[46, 13], [63, 13]], w: 3, speed: 70 }],
+    movers: [
+      { path: [[46, 13], [63, 13]], w: 3, speed: 70 },
+      { path: [[98, 14], [98, 7]], w: 4, speed: 70, riders: 4 },
+    ],
+    needles: { period: 2.0, out: 0.5, wave: 0 },
     map: b.map(),
   };
 }
 
 // ---------------------------------------------------------------------------
-// 4. 剪刀工坊 — snapping scissors: follow the wave, ride past them, run on paper.
+// 4. 剪刀工坊 — snapping scissors, a belt with patrolling scissors, pins, a glossy wall,
+// hooks past moving blades.
 function level4() {
-  const b = builder(122, 22);
-  b.rect(0, 18, 36, 21);
+  const b = builder(216, 24);
+  b.rect(0, 18, 36, 23);
   b.set(3, 17, 'S');
   // A: a low corridor with three scissors that open one after another
   b.rect(8, 0, 30, 15);
   b.set(12, 16, 'K'); b.set(18, 16, 'K'); b.set(24, 16, 'K');
   b.set(33, 17, 'C');
   // B: a moving platform carries the team past a pair of scissors over spikes
-  b.rect(37, 21, 58, 21); b.rect(37, 20, 58, 20, '^');
+  b.rect(37, 23, 58, 23); b.rect(37, 22, 58, 22, '^');
   b.rect(37, 0, 58, 11);
   b.set(47, 14, 'K');
-  b.rect(59, 16, 74, 21);
+  b.rect(59, 16, 74, 23);
   b.set(61, 15, 'C');
   // C: a paper floor under a low ceiling, two more scissors on it
   b.rect(75, 16, 95, 16, 'x');
   b.rect(75, 0, 95, 12);
-  b.rect(75, 21, 95, 21); b.rect(75, 20, 95, 20, '^');
+  b.rect(75, 23, 95, 23); b.rect(75, 22, 95, 22, '^');
   b.set(81, 14, 'K'); b.set(88, 14, 'K');
-  b.rect(96, 16, 121, 21);
-  b.rect(110, 12, 116, 15, 'G');
+  b.rect(96, 16, 134, 23);
+  b.set(98, 15, 'C');
+  // D: a fast belt with scissors patrolling along it (jump them or slip past while open)
+  b.rect(101, 16, 128, 16, '>');
+  // E: a wall to climb, pins on top, down again
+  b.rect(135, 12, 146, 23);
+  b.rect(137, 11, 144, 11, '!');
+  b.rect(147, 16, 159, 23);
+  b.set(149, 15, 'C');
+  // a glossy wall: no climbing — the spring is the only way up
+  b.set(157, 15, 'J');
+  b.rect(160, 9, 175, 23);
+  b.rect(160, 9, 160, 15, '|');
+  b.set(170, 8, 'C');
+  // F: hooks over a pit, scissors going up and down between them
+  b.rect(176, 23, 195, 23); b.rect(176, 22, 195, 22, '^');
+  for (const x of [179, 182, 185, 188, 191, 194]) b.set(x, 6, 'o');
+  b.rect(196, 9, 215, 23);
+  b.rect(205, 5, 211, 8, 'G');
   return {
     name: '剪刀工坊', theme: 'workshop',
-    hint: '剪刀合起來的時候碰到就完了！看準它張開再過，一個接一個開，跟著節奏跑。',
+    hint: '剪刀合起來的時候碰到就完了！跟著節奏一個一個過。輸送帶上的剪刀會來回巡邏，亮面的牆抓不住。',
     movers: [{ path: [[38, 16], [55, 16]], w: 3, speed: 75 }],
     // reading order (row by row): the platform pair, the paper floor ×2 (a wave), the corridor ×3 (a wave)
-    scissors: { period: 2.6, offsets: [0, 0.5, 0.13, 0.64, 0.32, 0] },
+    scissors: { period: 2.6, offsets: [0, 0.5, 0.13, 0.64, 0.32, 0, 0.2, 0.7] },
+    cutters: [
+      { path: [[106, 14], [124, 14]], speed: 90 },
+      { path: [[186, 2], [186, 9]], speed: 55 },
+    ],
+    needles: { period: 2.0, out: 0.45, wave: -0.07 },
     map: b.map(),
   };
 }
 
 // ---------------------------------------------------------------------------
-// 5. 起風了 — headwinds, an updraft, a tailwind long jump.
+// 5. 起風了 — headwinds, updrafts, a tailwind long jump, paper in a gale.
 function level5() {
-  const b = builder(130, 25);
+  const b = builder(200, 25);
   b.rect(0, 19, 14, 24);
   b.set(3, 18, 'S');
   // A: headwind over short spike pits — hold the ground (Shift) when it gusts
@@ -198,7 +260,16 @@ function level5() {
   b.rect(89, 23, 96, 24); b.rect(89, 22, 96, 22, '^');
   b.rect(97, 10, 110, 24);
   b.rect(111, 8, 129, 24);
-  b.rect(120, 5, 126, 7, 'G');
+  b.set(113, 7, 'C');
+  // E: three updrafts over a pit: ride one, drift to the next
+  b.rect(130, 23, 149, 24); b.rect(130, 22, 149, 22, '^');
+  b.rect(150, 5, 165, 24);
+  b.set(154, 4, 'C');
+  // F: a paper bridge in a headwind
+  b.rect(166, 5, 180, 5, 'x');
+  b.rect(166, 23, 180, 24); b.rect(166, 22, 180, 22, '^');
+  b.rect(181, 5, 199, 24);
+  b.rect(190, 1, 196, 4, 'G');
   return {
     name: '起風了', theme: 'garden',
     hint: '逆風跳不遠：風大時按住 Shift 抓地，等隊友。上升氣流會把人吹上去，順風可以跳得很遠。',
@@ -206,112 +277,162 @@ function level5() {
       { x0: 15, y0: 8, x1: 40, y1: 21, fx: -1000, fy: 0 },
       { x0: 45, y0: 3, x1: 48, y1: 18, fx: 0, fy: -2700 },
       { x0: 61, y0: 2, x1: 77, y1: 21, fx: -650, fy: 0 },
-      { x0: 89, y0: 2, x1: 97, y1: 21, fx: 900, fy: 0 },
+      { x0: 89, y0: 2, x1: 96, y1: 21, fx: 900, fy: 0 },
+      { x0: 132, y0: 6, x1: 135, y1: 21, fx: 0, fy: -2700 },
+      { x0: 138, y0: 4, x1: 141, y1: 21, fx: 0, fy: -2700 },
+      { x0: 144, y0: 1, x1: 147, y1: 21, fx: 0, fy: -2700 },
+      { x0: 166, y0: 0, x1: 180, y1: 4, fx: -800, fy: 0 },
     ],
     map: b.map(),
   };
 }
 
+// a builder whose rows are shifted down by oy (to stack new stages on top of a tower)
+function shifted(b, oy) {
+  return {
+    rect: (x0, y0, x1, y1, c) => b.rect(x0, y0 + oy, x1, y1 + oy, c),
+    set: (x, y, c) => b.set(x, y + oy, c),
+  };
+}
+
 // ---------------------------------------------------------------------------
-// 6. 染缸高塔 — climb before the dye catches you.
+// 6. 染缸高塔 — climb before the dye catches you. Glossy walls: no climbing the sides.
 function level6() {
-  const W = 30, H = 70;
+  const W = 30, H = 100, O = 30;
   const b = builder(W, H);
-  b.rect(0, 0, 1, H - 1); b.rect(W - 2, 0, W - 1, H - 1);
-  b.rect(0, 67, W - 1, H - 1);
-  b.set(4, 66, 'S');
+  const s = shifted(b, O);
+  b.rect(0, 0, 1, H - 1, '|'); b.rect(W - 2, 0, W - 1, H - 1, '|');
+  s.rect(2, 67, W - 3, 69);
+  s.set(4, 66, 'S');
   // stage 1: one-way steps
-  b.rect(7, 65, 11, 65, '=');
-  b.rect(13, 63, 17, 63, '=');
-  b.rect(19, 61, 23, 61, '=');
-  b.rect(23, 59, 27, 59, '=');
-  b.rect(16, 57, 20, 57, '=');
-  b.rect(8, 55, 14, 55);
-  b.set(9, 54, 'C');
+  s.rect(7, 65, 11, 65, '=');
+  s.rect(13, 63, 17, 63, '=');
+  s.rect(19, 61, 23, 61, '=');
+  s.rect(23, 59, 27, 59, '=');
+  s.rect(16, 57, 20, 57, '=');
+  s.rect(8, 55, 14, 55);
+  s.set(9, 54, 'C');
   // stage 2: spring to a ledge, then paper steps
-  b.set(13, 54, 'J');
-  b.rect(15, 48, 24, 48);
-  b.set(22, 47, 'C');
-  b.rect(10, 46, 12, 46, 'x');
-  b.rect(5, 44, 7, 44, 'x');
-  b.rect(9, 42, 11, 42, 'x');
-  b.rect(4, 40, 6, 40, 'x');
-  b.rect(9, 38, 20, 38);
-  b.set(17, 37, 'C');
+  s.set(13, 54, 'J');
+  s.rect(15, 48, 24, 48);
+  s.set(22, 47, 'C');
+  s.rect(10, 46, 12, 46, 'x');
+  s.rect(5, 44, 7, 44, 'x');
+  s.rect(9, 42, 11, 42, 'x');
+  s.rect(4, 40, 6, 40, 'x');
+  s.rect(9, 38, 20, 38);
+  s.set(17, 37, 'C');
   // stage 3: hooks up and left
-  b.set(23, 35, 'o'); b.set(20, 33, 'o'); b.set(17, 31, 'o');
-  b.rect(2, 31, 14, 31);
-  b.set(4, 30, 'C');
-  // stage 4: zig-zag, then the last spring
-  b.rect(8, 29, 11, 29, '=');
-  b.rect(3, 27, 6, 27, '=');
-  b.rect(8, 25, 11, 25, '=');
-  b.rect(3, 23, 6, 23, '=');
-  b.rect(8, 21, 13, 21, '=');
-  b.rect(15, 19, 24, 19);
-  b.set(22, 18, 'C');
-  b.set(17, 18, 'J');
-  b.rect(19, 12, 27, 12);
+  s.set(23, 35, 'o'); s.set(20, 33, 'o'); s.set(17, 31, 'o');
+  s.rect(2, 31, 14, 31);
+  s.set(4, 30, 'C');
+  // stage 4: zig-zag, then a spring
+  s.rect(8, 29, 11, 29, '=');
+  s.rect(3, 27, 6, 27, '=');
+  s.rect(8, 25, 11, 25, '=');
+  s.rect(3, 23, 6, 23, '=');
+  s.rect(8, 21, 13, 21, '=');
+  s.rect(15, 19, 24, 19);
+  s.set(22, 18, 'C');
+  s.set(17, 18, 'J');
+  s.rect(19, 12, 27, 12);              // row 42
+  // stage 5 (rows above): belts running left, then a ledge
+  b.set(25, 41, 'C');
+  b.rect(13, 40, 17, 40, '<');
+  b.rect(7, 38, 11, 38, '<');
+  b.rect(2, 36, 5, 36);
+  b.set(3, 35, 'C');
+  // stage 6: hooks up and right, scissors patrolling above them
+  b.set(9, 33, 'o'); b.set(12, 31, 'o'); b.set(15, 29, 'o'); b.set(18, 27, 'o');
+  b.rect(20, 27, 27, 27);
+  b.set(25, 26, 'C');
+  // stage 7: paper steps up and left, pins on the last ledge, a spring to the top
+  b.rect(15, 25, 17, 25, 'x');
+  b.rect(10, 23, 12, 23, 'x');
+  b.rect(5, 21, 7, 21, 'x');
+  b.rect(9, 19, 16, 19);
+  b.rect(11, 18, 14, 18, '!');
+  b.set(16, 18, 'J');
+  b.rect(18, 12, 27, 12);
   b.rect(21, 9, 26, 11, 'G');
   return {
     name: '染缸高塔', theme: 'dyeworks',
-    hint: '染料一直往上漲，碰到就染成一團！不要停，一路往上。',
-    rise: { start: 69, speed: 0.55, delay: 4, gap: 8 },
+    hint: '染料一直往上漲，碰到就染成一團！亮面的牆抓不住，只能照路線一路往上。',
+    rise: { start: 99, speed: 0.6, delay: 4, gap: 8 },
+    cutters: [{ path: [[8, 24], [21, 24]], speed: 70 }],
+    needles: { period: 2.2, out: 0.45, wave: 0 },
     map: b.map(),
   };
 }
 
 // ---------------------------------------------------------------------------
-// 7. 風暴之塔 — the final tower: paper steps, scissors, crosswind, and the dye below.
+// 7. 風暴之塔 — the final tower: paper steps, scissors, belts, crosswind, an updraft, the dye.
 function level7() {
-  const W = 34, H = 64;
+  const W = 34, H = 100, O = 36;
   const b = builder(W, H);
-  b.rect(0, 0, 1, H - 1);
-  b.rect(W - 2, 0, W - 1, H - 1);
-  b.rect(0, H - 3, W - 1, H - 1);
-  b.set(5, H - 4, 'S');
+  const s = shifted(b, O);
+  b.rect(0, 0, 1, H - 1, '|');
+  b.rect(W - 2, 0, W - 1, H - 1, '|');
+  s.rect(2, 61, W - 3, 63);
+  s.set(5, 60, 'S');
   // stage 1: steps, some of paper
-  b.rect(7, 59, 11, 59, '=');
-  b.rect(13, 57, 17, 57, 'x');
-  b.rect(19, 55, 23, 55, '=');
-  b.rect(25, 53, 29, 53, 'x');
-  b.rect(18, 51, 22, 51, '=');
-  b.rect(24, 49, 31, 49);
-  b.set(29, 48, 'C');
+  s.rect(7, 59, 11, 59, '=');
+  s.rect(13, 57, 17, 57, 'x');
+  s.rect(19, 55, 23, 55, '=');
+  s.rect(25, 53, 29, 53, 'x');
+  s.rect(18, 51, 22, 51, '=');
+  s.rect(24, 49, 31, 49);
+  s.set(29, 48, 'C');
   // stage 2: spring, then a diagonal line of hooks to the left ledge
-  b.set(25, 48, 'J');
-  b.set(24, 41, 'o');
-  b.set(21, 39, 'o');
-  b.set(18, 37, 'o');
-  b.rect(2, 37, 15, 37);
-  b.set(4, 36, 'C');
+  s.set(25, 48, 'J');
+  s.set(24, 41, 'o');
+  s.set(21, 39, 'o');
+  s.set(18, 37, 'o');
+  s.rect(2, 37, 15, 37);
+  s.set(4, 36, 'C');
   // stage 3: zig-zag (paper on the right side), scissors on the block
-  b.rect(14, 26, 15, 33);
-  b.rect(8, 35, 11, 35, 'x');
-  b.rect(3, 33, 6, 33, '=');
-  b.rect(8, 31, 11, 31, 'x');
-  b.rect(3, 29, 6, 29, '=');
-  b.rect(8, 27, 13, 27, '=');
-  b.rect(14, 25, 23, 25);
-  b.set(17, 23, 'K');
-  b.set(22, 24, 'C');
+  s.rect(14, 26, 15, 33, '|');
+  s.rect(8, 35, 11, 35, 'x');
+  s.rect(3, 33, 6, 33, '=');
+  s.rect(8, 31, 11, 31, 'x');
+  s.rect(3, 29, 6, 29, '=');
+  s.rect(8, 27, 13, 27, '=');
+  s.rect(14, 25, 23, 25);
+  s.set(17, 23, 'K');
+  s.set(22, 24, 'C');
   // stage 4: a lift, then hooks up and left against the wind
-  b.set(21, 14, 'o');
-  b.set(18, 12, 'o');
-  b.set(15, 10, 'o');
-  b.rect(2, 12, 12, 12);
-  b.set(4, 11, 'C');
-  // stage 5: the last spring to the roof
-  b.set(9, 11, 'J');
-  b.rect(12, 5, 21, 5);
-  b.rect(13, 2, 20, 4, 'G');
+  s.set(21, 14, 'o');
+  s.set(18, 12, 'o');
+  s.set(15, 10, 'o');
+  s.rect(2, 12, 12, 12);
+  s.set(4, 11, 'C');
+  // stage 5: spring to the roof (row 41)
+  s.set(9, 11, 'J');
+  s.rect(12, 5, 21, 5);
+  // stage 6: pins on the roof, a belt, hooks up and left in a crosswind
+  b.rect(18, 40, 20, 40, '!');
+  b.rect(24, 39, 29, 39, '>');
+  b.set(27, 36, 'o'); b.set(24, 34, 'o'); b.set(21, 32, 'o'); b.set(18, 30, 'o');
+  b.rect(2, 30, 15, 30);
+  b.set(4, 29, 'C');
+  // stage 7: an updraft by the left wall up to a high ledge, scissors over the last gap
+  b.rect(5, 10, 14, 10);
+  b.set(12, 9, 'C');
+  b.rect(17, 8, 29, 8);
+  b.rect(20, 5, 27, 7, 'G');
   return {
     name: '風暴之塔', theme: 'storm',
-    hint: '最後一關！紙階、剪刀、側風，還有底下慢慢漲上來的染料。',
-    movers: [{ path: [[24, 24], [24, 16]], w: 3, speed: 45 }],
+    hint: '最後一關！紙階、剪刀、輸送帶、側風、上升氣流，還有底下漲上來的染料。亮面的牆抓不住。',
+    movers: [{ path: [[24, 24 + O], [24, 16 + O]], w: 3, speed: 45 }],
     scissors: { period: 2.4 },
-    winds: [{ x0: 13, y0: 7, x1: 23, y1: 15, fx: 450, fy: 0 }],
-    rise: { start: 63, speed: 0.3, delay: 6, gap: 9 },
+    cutters: [{ path: [[15, 4], [15, 10]], speed: 50 }],
+    winds: [
+      { x0: 13, y0: 7 + O, x1: 23, y1: 15 + O, fx: 450, fy: 0 },
+      { x0: 17, y0: 28, x1: 28, y1: 37, fx: 450, fy: 0 },
+      { x0: 2, y0: 6, x1: 4, y1: 29, fx: 0, fy: -2600 },
+    ],
+    needles: { period: 2.2, out: 0.45, wave: -0.1 },
+    rise: { start: 99, speed: 0.35, delay: 6, gap: 9 },
     map: b.map(),
   };
 }

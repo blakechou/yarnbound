@@ -33,6 +33,10 @@ const CRUMBLE_RESPAWN = 3.5;
 const SCISSORS_PERIOD = 2.4;    // one open-shut cycle
 const SCISSORS_SHUT = 0.32;     // fraction of the cycle the blades are shut (deadly)
 const WIND_MAX_VX = 420, WIND_MAX_UP = 520;
+// door letters (C, G, J, K, S are other tiles)
+const DOOR_LETTERS = 'ABDEFHILMN';
+const BELT_SPEED = 120;          // px/s a conveyor belt carries whoever stands on it
+const NEEDLE_PERIOD = 2.2, NEEDLE_OUT = 0.45;   // pop-up needles: cycle, fraction of it they are out
 
 // ---------------------------------------------------------------------------
 // Level parsing
@@ -47,6 +51,7 @@ export function parseLevel(def) {
     w, h, tiles,
     spawns: [], checkpoints: [], goal: null, buttons: [], doors: [], springs: [], hooks: [],
     movers: [], crumbles: [], crumbleAt: new Map(), scissors: [], winds: [], rise: null,
+    slick: new Uint8Array(w * h), belt: new Int8Array(w * h), needles: [],
   };
   const doorCells = {};
   let goalMinX = Infinity, goalMinY = Infinity, goalMaxX = -Infinity, goalMaxY = -Infinity;
@@ -64,6 +69,10 @@ export function parseLevel(def) {
         case 'G':
           goalMinX = Math.min(goalMinX, x); goalMinY = Math.min(goalMinY, y);
           goalMaxX = Math.max(goalMaxX, x); goalMaxY = Math.max(goalMaxY, y); break;
+        case '|': tiles[i] = T_SOLID; lv.slick[i] = 1; break;            // glossy: can't be grabbed
+        case '<': tiles[i] = T_SOLID; lv.belt[i] = -1; break;            // conveyor belts
+        case '>': tiles[i] = T_SOLID; lv.belt[i] = 1; break;
+        case '!': lv.needles.push({ x: x * TILE, y: y * TILE, tx: x, out: 0, deadly: false }); break;
         case 'x':
           tiles[i] = T_SOLID;
           lv.crumbleAt.set(i, lv.crumbles.length);
@@ -74,9 +83,9 @@ export function parseLevel(def) {
         case 'o': lv.hooks.push({ x: x * TILE, y: y * TILE, w: TILE, h: TILE,
           cx: x * TILE + TILE / 2, cy: y * TILE + TILE / 2, used: false }); break;
         default:
-          if (c >= 'a' && c <= 'f') {
+          if (c >= 'a' && c <= 'n') {
             lv.buttons.push({ id: c, x: x * TILE + 2, y: y * TILE + 24, w: TILE - 4, h: 8, pressed: false });
-          } else if (c >= 'A' && c <= 'F') {
+          } else if (DOOR_LETTERS.includes(c)) {
             (doorCells[c] ||= []).push({ x, y });
           }
       }
@@ -96,8 +105,10 @@ export function parseLevel(def) {
   lv.doors = lv.doors.map(d => {
     // 'a|b' = a OR b, 'a+b' = a AND b  ->  [[a], [b]] / [[a, b]]
     const spec = (def.doors && def.doors[d.id]) || d.id.toLowerCase();
+    // '!a' = while a is NOT pressed (stepping on a shuts it)
     const needs = spec.split('|').map(g => g.split('+').map(t => t.trim()).filter(Boolean));
-    return { id: d.id, x: d.cx * TILE, y: d.cy * TILE, w: TILE, h: d.n * TILE, open: 0, needs,
+    const openAtStart = needs.some(g => g.every(t => t[0] === '!'));
+    return { id: d.id, x: d.cx * TILE, y: d.cy * TILE, w: TILE, h: d.n * TILE, open: openAtStart ? 1 : 0, needs,
       latch: !!(def.latch && def.latch.includes(d.id)), latched: false,
       timer: (def.timers && def.timers[d.id]) || 0, holdLeft: 0 };
   });
@@ -111,13 +122,28 @@ export function parseLevel(def) {
     let len = 0;
     for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     lv.movers.push({ x: pts[0].x, y: pts[0].y, w: (m.w || 3) * TILE, h: 12, pts, len,
-      speed: m.speed || 70, s: 0, dir: 1, dx: 0, dy: 0 });
+      speed: m.speed || 70, s: 0, dir: 1, dx: 0, dy: 0, when: m.when || null, riders: m.riders || 0, load: 0 });
+  }
+  // moving scissors: patrol a path while snapping
+  for (const c of def.cutters || []) {
+    const pts = c.path.map(([px, py]) => ({ x: px * TILE, y: py * TILE }));
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    lv.scissors.push({ x: pts[0].x, y: pts[0].y, w: 2 * TILE, h: 2 * TILE, open: 1, deadly: false,
+      path: { pts, len, speed: c.speed || 60, s: 0, dir: 1 } });
   }
   // scissors: staggered cycles unless the level gives offsets (fractions of a cycle)
   lv.scissors.forEach((sc, k) => {
     sc.period = (def.scissors && def.scissors.period) || SCISSORS_PERIOD;
     sc.offset = def.scissors && def.scissors.offsets ? (def.scissors.offsets[k] || 0) : (k * 0.37) % 1;
   });
+  // needles: one cycle for the level; wave = phase shift per tile column (a ripple)
+  const nd = def.needles || {};
+  for (const n of lv.needles) {
+    n.period = nd.period || NEEDLE_PERIOD; n.outFrac = nd.out || NEEDLE_OUT;
+    n.offset = ((n.tx * (nd.wave || 0)) % 1 + 1) % 1;
+  }
+  lv.beltSpeed = def.beltSpeed || BELT_SPEED;
   for (const wz of def.winds || []) {
     lv.winds.push({ x: wz.x0 * TILE, y: wz.y0 * TILE, w: (wz.x1 - wz.x0 + 1) * TILE, h: (wz.y1 - wz.y0 + 1) * TILE,
       fx: wz.fx || 0, fy: wz.fy || 0 });
@@ -317,6 +343,38 @@ export class Game {
     return 0;
   }
 
+  // something you can hold on to in this rect: a non-glossy tile inside the level, or a door
+  gripIn(x, y, w, h) {
+    const lv = this.lv;
+    const x0 = Math.floor(x / TILE), x1 = Math.floor((x + w - 0.001) / TILE);
+    const y0 = Math.floor(y / TILE), y1 = Math.floor((y + h - 0.001) / TILE);
+    for (let ty = y0; ty <= y1; ty++)
+      for (let tx = x0; tx <= x1; tx++) {
+        if (tx < 0 || tx >= lv.w || ty < 0 || ty >= lv.h) continue;   // the level's edges are glossy
+        const i = ty * lv.w + tx;
+        if (lv.tiles[i] === T_SOLID && !lv.slick[i]) return true;
+      }
+    for (const d of lv.doors)
+      if (this.doorSolid(d) && rectsOverlap(x, y, w, h, d.x, d.y, d.w, d.h)) return true;
+    return false;
+  }
+  gripWall(p) {
+    if (this.gripIn(p.x - 1.5, p.y, 1.5, PH)) return -1;
+    if (this.gripIn(p.x + PW, p.y, 1.5, PH)) return 1;
+    return 0;
+  }
+
+  // conveyor direction under the feet (-1, 0, 1)
+  beltUnder(p) {
+    const lv = this.lv;
+    const ty = Math.floor((p.y + PH + 1) / TILE);
+    if (ty < 0 || ty >= lv.h) return 0;
+    let sum = 0;
+    for (let tx = Math.floor(p.x / TILE); tx <= Math.floor((p.x + PW - 0.001) / TILE); tx++)
+      if (tx >= 0 && tx < lv.w) sum += lv.belt[ty * lv.w + tx];
+    return Math.sign(sum);
+  }
+
   // --- step ----------------------------------------------------------------
 
   step() {
@@ -414,7 +472,7 @@ export class Game {
         p.anchor = { x: p.x, y: p.y, hook };
         hook.used = true;
         p.wallHops = 0;
-      } else if (stand || this.touchingWall(p) || this.overlapsSolid(p.x, p.y - 1.5, PW, PH)) {
+      } else if (stand || this.gripWall(p) || this.gripIn(p.x, p.y - 1.5, PW, 1.5)) {
         p.anchor = { x: p.x, y: p.y, mover: stand && stand.mover };
       }
       if (p.anchor) {
@@ -490,6 +548,10 @@ export class Game {
     }
     p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * DT);
     if (ground && ground.mover && onGround) { this.moveBy(p, ground.mover.dx, ground.mover.dy); }
+    if (ground && !ground.mover && onGround) {
+      const belt = this.beltUnder(p);
+      if (belt) this.moveBy(p, belt * this.lv.beltSpeed * DT, 0);
+    }
     const hit = this.moveBy(p, p.vx * DT, p.vy * DT);
     if (hit.l || hit.r) p.vx = 0;
     if (hit.u && p.vy < 0) p.vy = 0;
@@ -551,9 +613,21 @@ export class Game {
     for (const m of this.lv.movers) {
       const ox = m.x, oy = m.y;
       if (m.len > 0) {
-        m.s += m.dir * m.speed * DT;
-        if (m.s >= m.len) { m.s = m.len; m.dir = -1; }
-        if (m.s <= 0) { m.s = 0; m.dir = 1; }
+        if (m.riders) {
+          // a riding lift: goes up while enough critters stand on it (never more than are in the room)
+          m.load = this.players.filter(p => !p.dead && !p.anchor && p.x + PW > m.x && p.x < m.x + m.w && Math.abs(p.y + PH - m.y) < 3).length;
+          m.dir = m.load >= Math.max(1, Math.min(m.riders, this.players.length)) ? 1 : -1;
+          m.s = Math.max(0, Math.min(m.len, m.s + m.dir * m.speed * DT));
+        } else if (m.when) {
+          // a lift: goes toward the end only while its plate is held, slides back otherwise
+          const on = [...m.when].some(id => this.lv.buttons.some(b => b.id === id && b.pressed));
+          m.dir = on ? 1 : -1;
+          m.s = Math.max(0, Math.min(m.len, m.s + m.dir * m.speed * DT));
+        } else {
+          m.s += m.dir * m.speed * DT;
+          if (m.s >= m.len) { m.s = m.len; m.dir = -1; }
+          if (m.s <= 0) { m.s = 0; m.dir = 1; }
+        }
         let s = m.s;
         for (let i = 1; i < m.pts.length; i++) {
           const a = m.pts[i - 1], b = m.pts[i];
@@ -584,7 +658,8 @@ export class Game {
     }
     // doors
     for (const d of lv.doors) {
-      const held = d.needs.some(group => group.every(id => lv.buttons.some(b => b.id === id && b.pressed)));
+      const isDown = id => lv.buttons.some(b => b.id === id && b.pressed);
+      const held = d.needs.some(group => group.every(t => t[0] === '!' ? !isDown(t.slice(1)) : isDown(t)));
       if (d.timer) {
         if (held) d.holdLeft = d.timer;
         else if (d.holdLeft > 0) {
@@ -639,12 +714,32 @@ export class Game {
     }
     // scissors snap on a cycle
     for (const sc of lv.scissors) {
+      if (sc.path) {
+        const P = sc.path;
+        P.s += P.dir * P.speed * DT;
+        if (P.s >= P.len) { P.s = P.len; P.dir = -1; }
+        if (P.s <= 0) { P.s = 0; P.dir = 1; }
+        let s = P.s;
+        for (let i = 1; i < P.pts.length; i++) {
+          const a = P.pts[i - 1], b = P.pts[i], sl = Math.hypot(b.x - a.x, b.y - a.y);
+          if (s <= sl || i === P.pts.length - 1) { const k = sl ? Math.min(1, s / sl) : 0; sc.x = a.x + (b.x - a.x) * k; sc.y = a.y + (b.y - a.y) * k; break; }
+          s -= sl;
+        }
+      }
       const ph = ((this.time / sc.period) + sc.offset) % 1;
       const was = sc.deadly;
       sc.deadly = ph < SCISSORS_SHUT;
       // open: 0 shut .. 1 wide; snaps shut quickly, opens slowly
       sc.open = sc.deadly ? 0 : Math.min(1, (ph - SCISSORS_SHUT) / 0.25);
       if (sc.deadly && !was) this.emit('scissors', { x: sc.x + 32, y: sc.y + 32 });
+    }
+    // pop-up needles
+    for (const n of lv.needles) {
+      const ph = ((this.time / n.period) + n.offset) % 1;
+      // slide out over 0.1 of a cycle, stay, slide back
+      const o = ph < n.outFrac ? Math.min(1, ph / 0.08, (n.outFrac - ph) / 0.08) : 0;
+      if (o >= 0.6 && !n.deadly) this.emit('needles', { x: n.x + 16, y: n.y + 24 });
+      n.out = o; n.deadly = o >= 0.6;
     }
     // rising dye
     if (this.dyeY !== null && this.phase === 'play') {
@@ -677,6 +772,9 @@ export class Game {
           for (let tx = x0; tx <= x1 && !dead; tx++)
             if (this.tileAt(tx, ty) === T_SPIKES && rectsOverlap(x, y, w, h, tx * TILE + 4, ty * TILE + 14, TILE - 8, TILE - 14)) dead = true;
       }
+      if (!dead) for (const n of lv.needles) {
+        if (n.deadly && rectsOverlap(p.x + 4, p.y + 8, PW - 8, PH - 8, n.x + 4, n.y + 14, TILE - 8, TILE - 14)) { dead = true; break; }
+      }
       if (!dead) for (const sc of lv.scissors) {
         if (sc.deadly && rectsOverlap(p.x + 3, p.y + 3, PW - 6, PH - 6, sc.x + 10, sc.y + 18, sc.w - 20, sc.h - 30)) { dead = true; break; }
       }
@@ -699,6 +797,7 @@ export class Game {
     for (const l of this.links) l.len = LINK_MAX;
     for (const c of this.lv.crumbles) { c.state = 'idle'; c.timer = 0; this.lv.tiles[c.i] = T_SOLID; }
     for (const d of this.lv.doors) d.holdLeft = 0;
+    for (const m of this.lv.movers) if (m.when || m.riders) { m.s = 0; m.dir = -1; }
     this.resetRise();
     // latched doors stay open: progress is kept.
     this.emit('respawn', this.players[0] || { x: 0, y: 0 });
@@ -735,11 +834,14 @@ export class Game {
       springs: lv.springs.map(s => r2(s.squash)),
       hooks: lv.hooks.map(h => h.used ? 1 : 0),
       movers: lv.movers.map(m => [r1(m.x), r1(m.y)]),
+      loads: lv.movers.map(m => m.riders ? [m.load, Math.max(1, Math.min(m.riders, this.players.length))] : 0),
       counts: lv.buttons.map(b => b.count),
       needs: lv.buttons.map(b => this.needOf(b)),
       timers: lv.doors.map(d => d.timer ? r2(d.holdLeft / d.timer) : 0),
       crumbles: lv.crumbles.map(c => c.state === 'gone' ? -1 : c.state === 'shake' ? r2(1 - c.timer / CRUMBLE_DELAY) : 0),
       scissors: lv.scissors.map(sc => sc.deadly ? -1 : r2(sc.open)),
+      cutters: lv.scissors.map(sc => sc.path ? [r1(sc.x), r1(sc.y)] : 0),
+      needles: lv.needles.map(n => r2(n.out)),
       dye: this.dyeY === null ? null : r1(this.dyeY),
     };
   }
