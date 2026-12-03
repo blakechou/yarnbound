@@ -28,6 +28,11 @@ const MAX_WALL_HOPS = 2;     // climb-hops up a wall before you must land
 const DEATH_DELAY = 0.9;
 const WIN_DELAY = 3.5;
 const DOOR_SPEED = 3;
+const CRUMBLE_DELAY = 0.55;     // seconds a fragile block shakes before it tears
+const CRUMBLE_RESPAWN = 3.5;
+const SCISSORS_PERIOD = 2.4;    // one open-shut cycle
+const SCISSORS_SHUT = 0.32;     // fraction of the cycle the blades are shut (deadly)
+const WIND_MAX_VX = 420, WIND_MAX_UP = 520;
 
 // ---------------------------------------------------------------------------
 // Level parsing
@@ -41,7 +46,7 @@ export function parseLevel(def) {
     name: def.name, theme: def.theme || 'yarnroom', hint: def.hint || '',
     w, h, tiles,
     spawns: [], checkpoints: [], goal: null, buttons: [], doors: [], springs: [], hooks: [],
-    movers: [],
+    movers: [], crumbles: [], crumbleAt: new Map(), scissors: [], winds: [], rise: null,
   };
   const doorCells = {};
   let goalMinX = Infinity, goalMinY = Infinity, goalMaxX = -Infinity, goalMaxY = -Infinity;
@@ -59,6 +64,12 @@ export function parseLevel(def) {
         case 'G':
           goalMinX = Math.min(goalMinX, x); goalMinY = Math.min(goalMinY, y);
           goalMaxX = Math.max(goalMaxX, x); goalMaxY = Math.max(goalMaxY, y); break;
+        case 'x':
+          tiles[i] = T_SOLID;
+          lv.crumbleAt.set(i, lv.crumbles.length);
+          lv.crumbles.push({ i, x: x * TILE, y: y * TILE, state: 'idle', timer: 0 });
+          break;
+        case 'K': lv.scissors.push({ x: x * TILE, y: y * TILE, w: 2 * TILE, h: 2 * TILE, open: 1, deadly: false }); break;
         case 'J': lv.springs.push({ x: x * TILE, y: y * TILE + 16, w: TILE, h: 16, squash: 0 }); break;
         case 'o': lv.hooks.push({ x: x * TILE, y: y * TILE, w: TILE, h: TILE,
           cx: x * TILE + TILE / 2, cy: y * TILE + TILE / 2, used: false }); break;
@@ -87,8 +98,10 @@ export function parseLevel(def) {
     const spec = (def.doors && def.doors[d.id]) || d.id.toLowerCase();
     const needs = spec.split('|').map(g => g.split('+').map(t => t.trim()).filter(Boolean));
     return { id: d.id, x: d.cx * TILE, y: d.cy * TILE, w: TILE, h: d.n * TILE, open: 0, needs,
-      latch: !!(def.latch && def.latch.includes(d.id)), latched: false };
+      latch: !!(def.latch && def.latch.includes(d.id)), latched: false,
+      timer: (def.timers && def.timers[d.id]) || 0, holdLeft: 0 };
   });
+  for (const b of lv.buttons) { b.need = (def.weights && def.weights[b.id]) || 1; b.count = 0; }
   if (goalMinX !== Infinity) {
     lv.goal = { x: goalMinX * TILE, y: goalMinY * TILE,
       w: (goalMaxX - goalMinX + 1) * TILE, h: (goalMaxY - goalMinY + 1) * TILE };
@@ -100,6 +113,16 @@ export function parseLevel(def) {
     lv.movers.push({ x: pts[0].x, y: pts[0].y, w: (m.w || 3) * TILE, h: 12, pts, len,
       speed: m.speed || 70, s: 0, dir: 1, dx: 0, dy: 0 });
   }
+  // scissors: staggered cycles unless the level gives offsets (fractions of a cycle)
+  lv.scissors.forEach((sc, k) => {
+    sc.period = (def.scissors && def.scissors.period) || SCISSORS_PERIOD;
+    sc.offset = def.scissors && def.scissors.offsets ? (def.scissors.offsets[k] || 0) : (k * 0.37) % 1;
+  });
+  for (const wz of def.winds || []) {
+    lv.winds.push({ x: wz.x0 * TILE, y: wz.y0 * TILE, w: (wz.x1 - wz.x0 + 1) * TILE, h: (wz.y1 - wz.y0 + 1) * TILE,
+      fx: wz.fx || 0, fy: wz.fy || 0 });
+  }
+  if (def.rise) lv.rise = { start: def.rise.start * TILE, speed: def.rise.speed * TILE, delay: def.rise.delay ?? 2, gap: (def.rise.gap ?? 7) * TILE };
   if (!lv.spawns.length) lv.spawns.push({ x: 2 * TILE, y: 2 * TILE });
   // Spawn point 0 is the start "checkpoint".
   lv.checkpoints.unshift({ x: lv.spawns[0].x - 16, y: lv.spawns[0].y - 64, w: 32, h: 64,
@@ -128,6 +151,15 @@ export class Game {
     this.time = 0;
     this.tick = 0;
     this.events = [];       // {e, x, y, id} drained by the server each tick
+    this.resetRise();
+  }
+
+  resetRise() {
+    const r = this.lv.rise;
+    if (!r) { this.dyeY = null; return; }
+    const cp = this.lv.checkpoints[this.checkpoint];
+    this.dyeY = Math.max(r.start, cp.sy + r.gap);
+    this.riseDelay = r.delay;
   }
 
   // --- players -------------------------------------------------------------
@@ -363,6 +395,10 @@ export class Game {
         }
         p.jumpHeld = true;
         this.emit('jump', p);
+      } else if (!p.anchor.hook && !p.anchor.mover && !this.standingOn(p) && !this.touchingWall(p)
+                 && !this.overlapsSolid(p.x, p.y - 1.5, PW, PH)) {
+        p.anchor = null;   // what we held tore away
+        this.emit('release', p);
       } else {
         // stay pinned (follow a moving platform we're holding)
         if (p.anchor.mover) { p.anchor.x += p.anchor.mover.dx; p.anchor.y += p.anchor.mover.dy; }
@@ -404,7 +440,8 @@ export class Game {
         p.vx -= dir * Math.min(p.vx * dir - RUN_SPEED, (onGround ? FRICTION : 200) * DT);
       }
     } else if (onGround) {
-      const f = FRICTION * DT;
+      const windy = this.lv.winds.some(wz => wz.fx && rectsOverlap(p.x, p.y, PW, PH, wz.x, wz.y, wz.w, wz.h));
+      const f = (windy ? 500 : FRICTION) * DT;   // wind makes the floor slippery
       p.vx = Math.abs(p.vx) <= f ? 0 : p.vx - Math.sign(p.vx) * f;
     } else {
       p.vx *= 0.995;
@@ -445,6 +482,12 @@ export class Game {
     }
 
     // ---- gravity & move ---------------------------------------------------------
+    for (const wz of this.lv.winds) {
+      if (rectsOverlap(p.x, p.y, PW, PH, wz.x, wz.y, wz.w, wz.h)) {
+        if (wz.fx) p.vx = Math.max(-WIND_MAX_VX, Math.min(WIND_MAX_VX, p.vx + wz.fx * DT));
+        if (wz.fy) p.vy = Math.max(-WIND_MAX_UP, p.vy + wz.fy * DT);
+      }
+    }
     p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * DT);
     if (ground && ground.mover && onGround) { this.moveBy(p, ground.mover.dx, ground.mover.dy); }
     const hit = this.moveBy(p, p.vx * DT, p.vy * DT);
@@ -527,18 +570,30 @@ export class Game {
     }
   }
 
+  // a weight plate never asks for more critters than are in the room
+  needOf(b) { return Math.max(1, Math.min(b.need, this.players.length)); }
+
   updateObjects() {
     const lv = this.lv;
     // buttons
     for (const b of lv.buttons) {
       const was = b.pressed;
-      b.pressed = this.players.some(p => !p.dead && rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4));
+      b.count = this.players.filter(p => !p.dead && rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4)).length;
+      b.pressed = b.count >= this.needOf(b);
       if (b.pressed && !was) this.emit('button', b);
     }
     // doors
     for (const d of lv.doors) {
-      const want = d.latched || d.needs.some(group =>
-        group.every(id => lv.buttons.some(b => b.id === id && b.pressed)));
+      const held = d.needs.some(group => group.every(id => lv.buttons.some(b => b.id === id && b.pressed)));
+      if (d.timer) {
+        if (held) d.holdLeft = d.timer;
+        else if (d.holdLeft > 0) {
+          const before = Math.ceil(d.holdLeft);
+          d.holdLeft = Math.max(0, d.holdLeft - DT);
+          if (Math.ceil(d.holdLeft) !== before && d.holdLeft > 0) this.emit('timer', d);
+        }
+      }
+      const want = d.latched || held || d.holdLeft > 0;
       if (want && d.latch && !d.latched) d.latched = true;
       const before = d.open;
       if (want) d.open = Math.min(1, d.open + DOOR_SPEED * DT);
@@ -560,6 +615,41 @@ export class Game {
           this.emit('spring', p);
         }
       }
+    }
+    // fragile blocks: shake when stood on or held, tear, come back later
+    for (const c of lv.crumbles) {
+      if (c.state === 'idle') {
+        const touched = this.players.some(p => !p.dead && (
+          (Math.abs(p.y + PH - c.y) < 2 && p.x + PW > c.x && p.x < c.x + TILE) ||
+          (p.anchor && !p.anchor.hook && rectsOverlap(p.x - 2, p.y - 2, PW + 4, PH + 4, c.x, c.y, TILE, TILE))));
+        if (touched) { c.state = 'shake'; c.timer = CRUMBLE_DELAY; }
+      } else if (c.state === 'shake') {
+        c.timer -= DT;
+        if (c.timer <= 0) {
+          c.state = 'gone'; c.timer = CRUMBLE_RESPAWN;
+          lv.tiles[c.i] = T_EMPTY;
+          this.emit('crumble', { x: c.x + 16, y: c.y + 16 });
+        }
+      } else if (c.state === 'gone') {
+        c.timer -= DT;
+        if (c.timer <= 0 && !this.players.some(p => rectsOverlap(p.x, p.y, PW, PH, c.x, c.y, TILE, TILE))) {
+          c.state = 'idle'; lv.tiles[c.i] = T_SOLID;
+        }
+      }
+    }
+    // scissors snap on a cycle
+    for (const sc of lv.scissors) {
+      const ph = ((this.time / sc.period) + sc.offset) % 1;
+      const was = sc.deadly;
+      sc.deadly = ph < SCISSORS_SHUT;
+      // open: 0 shut .. 1 wide; snaps shut quickly, opens slowly
+      sc.open = sc.deadly ? 0 : Math.min(1, (ph - SCISSORS_SHUT) / 0.25);
+      if (sc.deadly && !was) this.emit('scissors', { x: sc.x + 32, y: sc.y + 32 });
+    }
+    // rising dye
+    if (this.dyeY !== null && this.phase === 'play') {
+      if (this.riseDelay > 0) this.riseDelay -= DT;
+      else this.dyeY = Math.max(-TILE * 4, this.dyeY - lv.rise.speed * DT);
     }
     // hooks: "used" only while someone holds them
     for (const h of lv.hooks) h.used = this.players.some(p => p.anchor && p.anchor.hook === h);
@@ -587,6 +677,10 @@ export class Game {
           for (let tx = x0; tx <= x1 && !dead; tx++)
             if (this.tileAt(tx, ty) === T_SPIKES && rectsOverlap(x, y, w, h, tx * TILE + 4, ty * TILE + 14, TILE - 8, TILE - 14)) dead = true;
       }
+      if (!dead) for (const sc of lv.scissors) {
+        if (sc.deadly && rectsOverlap(p.x + 3, p.y + 3, PW - 6, PH - 6, sc.x + 10, sc.y + 18, sc.w - 20, sc.h - 30)) { dead = true; break; }
+      }
+      if (!dead && this.dyeY !== null && p.y + PH / 2 > this.dyeY + 4) dead = true;
       if (dead) {
         p.dead = true; p.state = 'dead';
         this.phase = 'dead';
@@ -603,7 +697,10 @@ export class Game {
     this.phase = 'play';
     this.players.forEach((p, i) => this.placeAtCheckpoint(p, i));
     for (const l of this.links) l.len = LINK_MAX;
-    // reset latched doors? no: progress is kept.
+    for (const c of this.lv.crumbles) { c.state = 'idle'; c.timer = 0; this.lv.tiles[c.i] = T_SOLID; }
+    for (const d of this.lv.doors) d.holdLeft = 0;
+    this.resetRise();
+    // latched doors stay open: progress is kept.
     this.emit('respawn', this.players[0] || { x: 0, y: 0 });
   }
 
@@ -638,6 +735,12 @@ export class Game {
       springs: lv.springs.map(s => r2(s.squash)),
       hooks: lv.hooks.map(h => h.used ? 1 : 0),
       movers: lv.movers.map(m => [r1(m.x), r1(m.y)]),
+      counts: lv.buttons.map(b => b.count),
+      needs: lv.buttons.map(b => this.needOf(b)),
+      timers: lv.doors.map(d => d.timer ? r2(d.holdLeft / d.timer) : 0),
+      crumbles: lv.crumbles.map(c => c.state === 'gone' ? -1 : c.state === 'shake' ? r2(1 - c.timer / CRUMBLE_DELAY) : 0),
+      scissors: lv.scissors.map(sc => sc.deadly ? -1 : r2(sc.open)),
+      dye: this.dyeY === null ? null : r1(this.dyeY),
     };
   }
 }

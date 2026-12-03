@@ -137,3 +137,57 @@ Styles the HTML menus around the canvas. The engine's HTML uses these ids/classe
 Use the same cosy hand-made look (felt card, stitched borders, rounded, warm colours). Use
 only system fonts (e.g. `"PingFang TC", "Noto Sans TC", system-ui, sans-serif`); UI text is
 Traditional Chinese.
+
+---
+
+# Version 2 (replaces the look above; every v1 function stays, same names and arguments)
+
+## New art direction: papercraft (紙雕拼貼)
+
+Redraw everything in a bright **papercraft** style: the world is made of layered cut paper and
+card. Bold dark outlines (2–3 px), flat bright colours with one or two paper tones, soft drop
+shadows between paper layers, slightly torn/deckled edges, subtle paper-fibre or kraft texture,
+visible fold lines and paper fasteners/tape where it fits. Critters become **paper-cut yarn
+critters** (same 4 characters, names and main colours kept): flat layered shapes with outlines,
+expressive faces. The yarn rope stays thick and woolly so it reads clearly against paper.
+UI (`style.css`): paper cards with torn edges, tape strips, bold outlined buttons, same ids/classes.
+Must stay original — do not imitate any existing game's look.
+
+## New themes (backgrounds, tiles, music)
+
+`theme` can now also be `'workshop'` (a cutting workshop: cutting mats, rulers, pinned patterns)
+and `'dyeworks'` (a dye house: vats, hanging dyed fabric, steam). Every function taking `theme`
+must handle all six: `yarnroom`, `garden`, `rooftop`, `workshop`, `dyeworks`, `storm`.
+Add music tracks `'workshop'` (busy, rhythmic, snipping percussion) and `'dyeworks'`
+(bubbling, mysterious, steady pulse). Add sfx: `'crumble'` (paper tearing), `'scissors'`
+(a snip), `'wind'` (short gust), `'dye'` (bubbling plop), `'timer'` (one soft tick).
+
+## New tile type
+
+`drawTile(ctx, 'crumble', x, y, mask, theme, t)` — a fragile paper/cardboard block that will
+tear when stood on. It is drawn into the static tile cache like other tiles (intact look).
+The engine draws its live state with `drawProp('crumble', …)` on top while it shakes/falls.
+
+## New props: `drawProp(ctx, kind, x, y, w, h, state, theme, t)`
+
+- `'crumble'` : `{ shake: 0..1, gone: bool }` 32 × 32. `shake` > 0 = about to fall (wobble,
+  cracks growing). `gone` = fallen (draw nothing, or faint dotted outline where it will return).
+  When neither, draw nothing (the cached tile shows it).
+- `'button'` now also gets `{ need: n, count: k }`: a weight plate that needs `n` critters
+  standing on it (n ≥ 2 → draw it wider/heavier and show `k/n`, e.g. dots filling up).
+- `'door'` now also gets `{ timer: 0..1 }`: a timed gate counting down (1 = just opened, 0 = closing);
+  show it (a shrinking ring or clock). `timer` is 0 for ordinary gates.
+- `'scissors'` : `{ open: 0..1, deadly: bool }` 64 × 64 box: a big pair of scissors snapping
+  open and shut; `deadly` while the blades are closed. Make the danger obvious.
+- `'wind'` : `{ fx, fy }` x,y,w,h = the wind zone (multiple tiles). Animated streaks/paper
+  scraps blowing in the direction (fx, fy) (px/s², sign = direction, size = strength).
+  Keep it translucent so platforms stay readable.
+
+## New function
+
+```js
+// Rising dye: a liquid surface at world y = surfaceY that fills everything below it, across
+// the whole level width worldW. Called after tiles and before players. Translucent coloured
+// liquid with a wavy animated top edge, bubbles. (World px; ctx already transformed.)
+export function drawDye(ctx, surfaceY, worldW, worldH, theme, t) {}
+```

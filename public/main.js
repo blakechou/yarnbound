@@ -254,6 +254,15 @@ function startLevel(m) {
   toast(m.def.hint || m.def.name, 6000);
 }
 
+// world sounds fade with distance from the camera (lots of scissors snap off-screen)
+function hearing(e) {
+  const c = S.cam;
+  if (!c) return { volume: 1 };
+  const d = Math.hypot(e.x - c.x, e.y - c.y);
+  const volume = Math.max(0, 1 - d / 700);
+  return volume < 0.05 ? null : { volume, pan: Math.max(-1, Math.min(1, (e.x - c.x) / 500)) };
+}
+
 function onGameEvent(e) {
   const me = e.id === S.myId;
   const near = { volume: me ? 1 : 0.55 };
@@ -267,6 +276,9 @@ function onGameEvent(e) {
     case 'spring': safe(audio.sfx, 'spring'); safe(art.spawnEffect, 'spark', e.x, e.y + 13); break;
     case 'button': safe(audio.sfx, 'button'); break;
     case 'door': safe(audio.sfx, 'door'); break;
+    case 'crumble': { const v = hearing(e); if (v) safe(audio.sfx, 'crumble', v); safe(art.spawnEffect, 'dust', e.x, e.y); break; }
+    case 'scissors': { const v = hearing(e); if (v) safe(audio.sfx, 'scissors', v); break; }
+    case 'timer': safe(audio.sfx, 'timer', { volume: 0.7 }); break;
     case 'checkpoint': safe(audio.sfx, 'checkpoint'); safe(art.spawnEffect, 'spark', e.x, e.y); toast('存檔點！'); break;
     case 'death': safe(audio.sfx, 'death'); safe(art.spawnEffect, 'poof', e.x, e.y); break;
     case 'respawn': safe(audio.sfx, 'respawn'); S.ropes = []; break;
@@ -442,6 +454,7 @@ function buildTileCache() {
   const type = v => v === T_SOLID ? 'solid' : v === T_ONEWAY ? 'oneway' : v === T_SPIKES ? 'spikes' : null;
   const at = (x, y) => (x < 0 || y < 0 || x >= lv.w || y >= lv.h) ? -1 : lv.tiles[y * lv.w + x];
   for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
+    if (lv.crumbleAt.has(y * lv.w + x)) continue;   // paper blocks are drawn live
     const v = at(x, y);
     const t = type(v);
     if (!t) continue;
@@ -450,6 +463,22 @@ function buildTileCache() {
     safe(art.drawTile, c, t, x * TILE, y * TILE, mask, lv.theme, 0);
   }
   L.tileCache = cv;
+  // paper blocks: one small pre-rendered tile per neighbour mask
+  const isCr = (x, y) => lv.crumbleAt.has(y * lv.w + x) && x >= 0 && x < lv.w;
+  const sprites = new Map();
+  L.crumbleSprites = lv.crumbles.map(cr => {
+    const x = cr.x / TILE, y = cr.y / TILE;
+    const mask = (isCr(x, y - 1) ? 1 : 0) | (isCr(x + 1, y) ? 2 : 0) | (isCr(x, y + 1) ? 4 : 0) | (isCr(x - 1, y) ? 8 : 0);
+    if (!sprites.has(mask)) {
+      const sc = document.createElement('canvas');
+      sc.width = TILE + 16; sc.height = TILE + 16;   // room for outlines and shadows
+      const sctx = sc.getContext('2d');
+      sctx.translate(8, 8);
+      safe(art.drawTile, sctx, 'crumble', 0, 0, mask, lv.theme, 0);
+      sprites.set(mask, sc);
+    }
+    return sprites.get(mask);
+  });
 }
 
 function updateCamera(st, dt, vw, vh) {
@@ -525,16 +554,37 @@ function frame(now) {
     safe(art.drawProp, ctx, 'checkpoint', c.x, c.y, c.w, c.h, { active: i <= s.cp }, lv.theme, t);
   });
   lv.hooks.forEach((h, i) => safe(art.drawProp, ctx, 'hook', h.x, h.y, h.w, h.h, { used: !!s.hooks[i] }, lv.theme, t));
-  lv.doors.forEach((d, i) => safe(art.drawProp, ctx, 'door', d.x, d.y, d.w, d.h, { open: s.doors[i] || 0, id: d.id }, lv.theme, t));
+  lv.doors.forEach((d, i) => safe(art.drawProp, ctx, 'door', d.x, d.y, d.w, d.h,
+    { open: s.doors[i] || 0, id: d.id, timer: (s.timers && s.timers[i]) || 0 }, lv.theme, t));
 
   ctx.drawImage(L.tileCache, 0, 0);
 
-  lv.buttons.forEach((b, i) => safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, { pressed: !!s.buttons[i], id: b.id }, lv.theme, t));
+  // paper blocks: wobble while about to tear, gone for a while after
+  lv.crumbles.forEach((cr, i) => {
+    const k = s.crumbles ? s.crumbles[i] : 0;
+    const gone = k === -1, shake = gone ? 0 : (k || 0);
+    if (!gone && L.crumbleSprites) {
+      const j = shake ? Math.sin(t * 60 + i) * 1.5 * shake : 0;
+      ctx.drawImage(L.crumbleSprites[i], cr.x - 8 + j, cr.y - 8 + shake * 2);
+    }
+    if (gone || shake) safe(art.drawProp, ctx, 'crumble', cr.x, cr.y, TILE, TILE, { shake, gone }, lv.theme, t);
+  });
+
+  lv.buttons.forEach((b, i) => safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, {
+    pressed: !!s.buttons[i], id: b.id,
+    need: (s.needs && s.needs[i]) || b.need || 1, count: (s.counts && s.counts[i]) || 0,
+  }, lv.theme, t));
   lv.springs.forEach((sp, i) => safe(art.drawProp, ctx, 'spring', sp.x, sp.y, sp.w, sp.h, { squash: s.springs[i] || 0 }, lv.theme, t));
   lv.movers.forEach((m, i) => {
     const p = st.movers[i] || [m.x, m.y];
     safe(art.drawProp, ctx, 'platform', p[0], p[1], m.w, m.h, {}, lv.theme, t);
   });
+  lv.scissors.forEach((sc, i) => {
+    const k = s.scissors ? s.scissors[i] : 1;
+    safe(art.drawProp, ctx, 'scissors', sc.x, sc.y, sc.w, sc.h, { open: k === -1 ? 0 : k, deadly: k === -1 }, lv.theme, t);
+  });
+  lv.winds.forEach(wz => safe(art.drawProp, ctx, 'wind', wz.x, wz.y, wz.w, wz.h, { fx: wz.fx, fy: wz.fy }, lv.theme, t));
+  if (s.dye != null) safe(art.drawDye, ctx, s.dye, lv.w * TILE, lv.h * TILE, lv.theme, t);
 
   // yarn behind the critters
   for (const r of S.ropes) safe(art.drawRope, ctx, r.pts, r.tension || 0, r.ca, r.cb, t);

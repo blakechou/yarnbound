@@ -13,6 +13,8 @@ const TRACKS = Object.freeze({
   yarnroom: { bpm: 104, root: 55, wave: 'triangle', mood: 1, progression: [0, 4, 9, 5, 0, 7, 4, 11, 9, 5, 2, 7, 0, 4, 5, 7] },
   garden: { bpm: 112, root: 60, wave: 'sine', mood: 2, progression: [0, 7, 2, 9, 5, 0, 7, 4, 2, 9, 5, 7, 0, 11, 5, 7] },
   rooftop: { bpm: 100, root: 52, wave: 'triangle', mood: 3, progression: [0, 3, 8, 5, 0, 10, 3, 7, 8, 5, 0, 10, 3, 8, 7, 5] },
+  workshop: { bpm: 126, root: 57, wave: 'square', mood: 5, progression: [0, 7, 5, 9, 0, 4, 7, 2, 5, 9, 7, 4, 0, 7, 2, 5] },
+  dyeworks: { bpm: 92, root: 50, wave: 'sine', mood: 6, progression: [0, 3, 7, 5, 0, 8, 3, 10, 5, 7, 2, 8, 0, 3, 10, 7] },
   storm: { bpm: 120, root: 45, wave: 'sawtooth', mood: 4, progression: [0, 1, 6, 3, 0, 8, 1, 6, 3, 1, 8, 6, 0, 3, 1, 6] },
 });
 
@@ -22,6 +24,8 @@ const MELODIES = Object.freeze([
   [0, 2, 7, 9, 4, 7, 11, 9, 5, 4, 2, 7, 9, 12, 7, 4],
   [0, 3, 7, 10, 7, 5, 3, -2, 0, 5, 8, 7, 3, 10, 8, 5],
   [0, 1, 6, 3, 1, 8, 6, 3, 0, 6, 1, 8, 3, 1, -2, 1],
+  [0, 7, 4, 9, 7, 2, 5, 11, 9, 4, 7, 2, 5, 9, 7, 4],
+  [0, 3, 7, 5, 2, 8, 7, 3, 0, -2, 3, 7, 10, 8, 5, 3],
 ]);
 
 function finite(value, fallback = 0) {
@@ -163,12 +167,12 @@ function register(song, node) {
 function scheduleCycle(song, config, cycleStart) {
   try {
     if (!audioCtx || song.cancelled) return;
-    const beat = 60 / config.bpm; const melody = MELODIES[config.mood]; const minorish = config.mood === 3 || config.mood === 4;
+    const beat = 60 / config.bpm; const melody = MELODIES[config.mood]; const minorish = config.mood === 3 || config.mood === 4 || config.mood === 6;
     for (let bar = 0; bar < 16; bar += 1) {
       const barTime = cycleStart + bar * beat * 4; const degree = config.progression[bar % config.progression.length]; const root = config.root + degree;
       const chord = minorish ? [0, 3, 7] : [0, 4, 7];
       for (let c = 0; c < chord.length; c += 1) {
-        const padType = config.mood === 0 ? 'sine' : config.mood === 4 ? 'sawtooth' : 'triangle';
+        const padType = config.mood === 0 || config.mood === 6 ? 'sine' : config.mood === 4 ? 'sawtooth' : 'triangle';
         register(song, tone(song.gain, midi(root + chord[c]), barTime, beat * 3.86, config.mood === 4 ? .018 : .026, padType, .3, .7, (c - 1) * .38, c * 3));
       }
       register(song, tone(song.gain, midi(root - 12), barTime, beat * 1.75, config.mood === 4 ? .08 : .052, config.mood === 4 ? 'square' : 'triangle', .015, .18, -.08));
@@ -186,6 +190,11 @@ function scheduleCycle(song, config, cycleStart) {
       }
       if (config.mood === 1 || config.mood === 2) {
         for (let step = 0; step < 4; step += 1) register(song, noise(song.gain, barTime + step * beat, .045, step === 0 ? .018 : .009, 2600, step % 2 ? .3 : -.3));
+      } else if (config.mood === 5) {
+        for (let step = 0; step < 8; step += 1) { const at = barTime + step * beat * .5; register(song, noise(song.gain, at, step % 2 ? .022 : .035, step % 4 === 0 ? .025 : .012, step % 2 ? 5200 : 2600, step % 2 ? .42 : -.42)); if (step === 2 || step === 6) register(song, glide(song.gain, 1900, 950, at, .035, .022, 'square', step === 2 ? -.25 : .25)); }
+      } else if (config.mood === 6) {
+        register(song, tone(song.gain, 74, barTime, beat * .7, .06, 'sine', .02, .3));
+        for (let step = 1; step < 4; step += 1) { const at = barTime + step * beat; register(song, glide(song.gain, 115 + step * 18, 74, at, .16, .035, 'sine', (step - 2) * .3)); register(song, noise(song.gain, at, .09, .012, 480 + step * 90)); }
       } else if (config.mood === 4) {
         register(song, noise(song.gain, barTime, .11, .035, 420, 0)); register(song, noise(song.gain, barTime + beat * 2, .08, .025, 620, 0));
       } else if (config.mood === 3 && bar % 2 === 1) register(song, noise(song.gain, barTime + beat * 3, .12, .014, 1800, .35));
@@ -287,6 +296,11 @@ export function sfx(name, opts) {
       case 'leave': tone(channel, 587, now, .16, .065, 'triangle'); glide(channel, 440, 220, now + .08, .24, .08, 'sine'); break;
       case 'click': tone(channel, 740, now, .055, .07, 'triangle', .002, .045); noise(channel, now, .025, .025, 2400); break;
       case 'countdown': tone(channel, 440, now, .19, .095, 'sine', .004, .12); tone(channel, 880, now + .035, .12, .035, 'triangle'); break;
+      case 'crumble': noise(channel, now, .38, .15, 1450); noise(channel, now + .08, .3, .1, 680); glide(channel, 170, 74, now, .32, .07, 'triangle'); break;
+      case 'scissors': noise(channel, now, .045, .12, 7200); glide(channel, 2400, 1050, now, .055, .08, 'square'); tone(channel, 310, now + .038, .06, .05, 'triangle'); break;
+      case 'wind': noise(channel, now, .48, .1, 2100); glide(channel, 720, 310, now, .42, .045, 'sine'); break;
+      case 'dye': glide(channel, 190, 82, now, .22, .11, 'sine'); tone(channel, 430, now + .045, .08, .035, 'sine'); noise(channel, now + .02, .13, .04, 520); break;
+      case 'timer': tone(channel, 760, now, .095, .07, 'sine', .002, .07); tone(channel, 380, now + .012, .11, .025, 'triangle'); break;
       default: break;
     }
   } catch (_) { /* no-op */ }
@@ -294,8 +308,8 @@ export function sfx(name, opts) {
 
 export function setVolume(music, effects) {
   try {
-    musicLevel = clamp(music); effectsLevel = clamp(effects);
     if (!audioCtx) return;
+    musicLevel = clamp(music); effectsLevel = clamp(effects);
     const now = audioCtx.currentTime;
     if (musicBus) { try { musicBus.gain.cancelScheduledValues(now); } catch (_) { /* no-op */ } safeSet(musicBus.gain, musicBus.gain.value, now); safeRamp(musicBus.gain, musicLevel, now + .04); }
     if (effectsBus) { try { effectsBus.gain.cancelScheduledValues(now); } catch (_) { /* no-op */ } safeSet(effectsBus.gain, effectsBus.gain.value, now); safeRamp(effectsBus.gain, effectsLevel, now + .04); }
