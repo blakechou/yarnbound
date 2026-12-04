@@ -66,6 +66,7 @@ function level1() {
   return {
     name: '第一個結', theme: 'yarnroom',
     hint: '←→ 移動　空白鍵 跳　按住 Shift 抓住地面或牆　懸空時 ↑↓ 沿毛線爬',
+    touchHint: '左邊方向盤移動　右邊「跳」　按住「抓」抓住地面或牆　懸空時方向盤上下沿毛線爬',
     map: b.map(),
   };
 }

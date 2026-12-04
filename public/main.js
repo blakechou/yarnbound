@@ -41,6 +41,8 @@ function show(name) {
   for (const id of ['menu', 'lobby']) $(id).classList.toggle('hidden', id !== name);
   $('hud').classList.toggle('hidden', name !== 'game');
   if (name !== 'game') setPaused(false);
+  updateTouchUI();
+  if (name === 'game' && S.touch && innerHeight > innerWidth) toast('把手機橫過來玩比較好操作 📱↔', 3500);
 }
 
 function setPaused(p) {
@@ -48,6 +50,7 @@ function setPaused(p) {
   $('pause').classList.toggle('hidden', !p);
   const host = S.lobby && S.lobby.host === S.myId;
   for (const el of document.querySelectorAll('.host-only')) el.classList.toggle('hidden', !host);
+  updateTouchUI();
 }
 
 let toastTimer = 0;
@@ -251,7 +254,7 @@ function startLevel(m) {
   show('game');
   $('hud-level').textContent = `第 ${m.index + 1}/${m.total} 關：${m.def.name}`;
   safe(audio.playMusic, lv.theme);
-  toast(m.def.hint || m.def.name, 6000);
+  toast((S.touch && m.def.touchHint) || m.def.hint || m.def.name, 6000);
 }
 
 // world sounds fade with distance from the camera (lots of scissors snap off-screen)
@@ -334,11 +337,102 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
+
+// ---------------------------------------------------------------------------
+// Input: touch (on-screen joystick + buttons for phones and tablets)
+
+const touchK = { l: false, r: false, u: false, d: false, j: false, g: false };
+let touchJumpTap = false, grabGraceUntil = 0;
+const padPointers = new Set();
+const btnPointers = new Map();   // pointerId -> data-k of the button under the finger
+function enableTouch() {
+  if (S.touch) return;
+  S.touch = true;
+  document.body.classList.add('touch');
+  updateTouchUI();
+}
+function updateTouchUI() {
+  const el = $('touch');
+  if (el) el.classList.toggle('hidden', !(S.touch && S.screen === 'game' && !S.paused));
+  if (S.paused || S.screen !== 'game') resetTouch();
+}
+if (matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches) enableTouch();
+window.addEventListener('touchstart', enableTouch, { passive: true });
+
+function setPad(e) {
+  const pad = $('tpad'), r = pad.getBoundingClientRect();
+  const R = r.width / 2;
+  let dx = e.clientX - (r.left + R), dy = e.clientY - (r.top + R);
+  const len = Math.hypot(dx, dy), max = R * 0.7;
+  if (len > max) { dx *= max / len; dy *= max / len; }
+  $('tknob').style.transform = `translate(${dx}px, ${dy}px)`;
+  const nx = dx / R, ny = dy / R;
+  touchK.l = nx < -0.22; touchK.r = nx > 0.22;
+  touchK.u = ny < -0.38; touchK.d = ny > 0.42;
+}
+function clearPad() {
+  touchK.l = touchK.r = touchK.u = touchK.d = false;
+  $('tknob').style.transform = '';
+}
+function refreshButtons() {
+  const held = new Set(btnPointers.values());
+  const wasG = touchK.g;
+  touchK.j = held.has('j');
+  touchK.g = held.has('g');
+  if (wasG && !touchK.g) grabGraceUntil = performance.now() + 140;   // sliding 抓 → 跳 still wall-jumps
+  if (held.has('map')) keys.add('Tab'); else keys.delete('Tab');
+  for (const b of document.querySelectorAll('#touch .tbtn')) b.classList.toggle('on', held.has(b.dataset.k));
+}
+function resetTouch() {
+  padPointers.clear(); btnPointers.clear();
+  if ($('tknob')) clearPad();
+  touchK.j = touchK.g = false;
+  keys.delete('Tab');
+  for (const b of document.querySelectorAll('#touch .tbtn.on')) b.classList.remove('on');
+}
+function buttonAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const b = el && el.closest && el.closest('#touch .tbtn');
+  return b ? b.dataset.k : null;
+}
+$('touch').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  enableTouch();
+  if (e.target.closest('#tpad')) { padPointers.add(e.pointerId); setPad(e); return; }
+  const k = e.target.closest('.tbtn') && e.target.closest('.tbtn').dataset.k;
+  if (!k) return;
+  if (k === 'pause') { setPaused(true); return; }
+  if (k === 'emote') { send({ t: 'emote', e: '❤️' }); return; }
+  if (k === 'j') touchJumpTap = true;
+  btnPointers.set(e.pointerId, k);
+  refreshButtons();
+});
+window.addEventListener('pointermove', e => {
+  if (padPointers.has(e.pointerId)) { setPad(e); return; }
+  if (!btnPointers.has(e.pointerId)) return;
+  const k = buttonAt(e.clientX, e.clientY);
+  if (k && k !== btnPointers.get(e.pointerId) && (k === 'j' || k === 'g')) {
+    if (k === 'j') touchJumpTap = true;
+    btnPointers.set(e.pointerId, k);
+    refreshButtons();
+  }
+});
+function pointerEnd(e) {
+  if (padPointers.delete(e.pointerId)) { if (!padPointers.size) clearPad(); return; }
+  if (btnPointers.delete(e.pointerId)) refreshButtons();
+}
+window.addEventListener('pointerup', pointerEnd);
+window.addEventListener('pointercancel', pointerEnd);
+$('touch').addEventListener('contextmenu', e => e.preventDefault());
+
 let lastSent = '', lastSentAt = 0;
 function pollInput() {
   const k = { l: false, r: false, u: false, d: false, j: false, g: false };
   if (!S.paused) {
     for (const [name, codes] of Object.entries(KEYMAP)) k[name] = codes.some(c => keys.has(c) || tapped.has(c));
+    for (const n in touchK) k[n] ||= touchK[n];
+    k.j ||= touchJumpTap;
+    k.g ||= performance.now() < grabGraceUntil;
     for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
       if (!gp) continue;
       const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0, b = i => gp.buttons[i] && gp.buttons[i].pressed;
@@ -348,6 +442,7 @@ function pollInput() {
     }
   }
   tapped.clear();
+  touchJumpTap = false;
   const s = JSON.stringify(k);
   const now = performance.now();
   if (s !== lastSent || now - lastSentAt > 250) {
@@ -531,7 +626,7 @@ function updateCamera(st, dt, vw, vh) {
     cam.x += (lv.w * TILE / 2 - cam.x) * f; cam.y += (lv.h * TILE / 2 - cam.y) * f; cam.scale += (sc - cam.scale) * f;
     return;
   }
-  const base = Math.max(0.6, Math.min(2.4, vh / (15 * TILE)));
+  const base = Math.max(0.5, Math.min(2.4, vh / (15 * TILE), vw / (22 * TILE)));   // narrow phones: keep ~20 tiles across
   const needW = (maxX - minX) + 12 * TILE, needH = (maxY - minY) + 8 * TILE;
   let scale = Math.min(base, vw / needW, vh / needH);
   scale = Math.max(base * 0.55, scale);
