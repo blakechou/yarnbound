@@ -224,7 +224,8 @@ export class Game {
   placeAtCheckpoint(p, i) {
     const cp = this.lv.checkpoints[this.checkpoint];
     const n = this.players.length;
-    const off = (i - (n - 1) / 2) * 24;
+    const gap = n > 1 ? Math.min(24, 84 / (n - 1)) : 0;   // up to 8 players squeeze into ~4 tiles
+    const off = (i - (n - 1) / 2) * gap;
     p.x = cp.sx + off - PW / 2;
     p.y = cp.sy - PH - 1;
     p.vx = p.vy = 0;

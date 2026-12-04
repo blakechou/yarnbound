@@ -5,6 +5,10 @@ export const CHARACTERS = Object.freeze([
   Object.freeze({ id: 1, name: '青絨', nameEn: 'Mosswhirl', color: '#2aa69a', desc: '安靜可靠的湖綠探路家' }),
   Object.freeze({ id: 2, name: '蜜結', nameEn: 'Honeyknot', color: '#e2a72e', desc: '總有好點子的金黃開心果' }),
   Object.freeze({ id: 3, name: '暮團', nameEn: 'Dusktuft', color: '#856bd2', desc: '溫柔細心的紫夜守望者' }),
+  Object.freeze({ id: 4, name: '翠芽', nameEn: 'Spriggle', color: '#4c9846', desc: '愛把沿途新芽分享給大家' }),
+  Object.freeze({ id: 5, name: '晴絮', nameEn: 'Skypurl', color: '#3d91cf', desc: '像晴空一樣爽朗的暖心夥伴' }),
+  Object.freeze({ id: 6, name: '橘捲', nameEn: 'Tangeroll', color: '#e87532', desc: '一靠近就帶來笑聲的小太陽' }),
+  Object.freeze({ id: 7, name: '暖扣', nameEn: 'Cocoabob', color: '#945d4f', desc: '總默默把夥伴照顧得好好的' }),
 ]);
 
 const THEMES = Object.freeze({
@@ -204,7 +208,7 @@ function drawYarnroomBackground(ctx, w, h, camX, camY, t, p) {
   ctx.strokeStyle = p.edge; ctx.lineWidth = 3; roundRect(ctx, -3, shelfY, w + 6, 13, 3); ctx.fill(); ctx.stroke();
   for (let i = -1; i < Math.ceil(w / 170) + 1; i += 1) {
     const x = i * 170 - ((camX * 0.13) % 170);
-    const color = CHARACTERS[(i + 8) % 4].color;
+    const color = CHARACTERS[(i + CHARACTERS.length) % CHARACTERS.length].color;
     ctx.fillStyle = mixColor(color, '#ffffff', 0.25);
     ctx.beginPath(); ctx.arc(x + 48, shelfY - 21, 20, 0, TAU); ctx.fill();
     ctx.strokeStyle = 'rgba(70,45,52,.38)'; ctx.lineWidth = 1.5;
@@ -438,10 +442,29 @@ function drawAccessory(ctx, charIndex, color) {
   } else if (charIndex === 2) {
     ctx.fillStyle = '#f7e4ad'; ctx.beginPath(); ctx.arc(0, -14, 5.4, 0, TAU); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#a66f25'; for (const dx of [-2, 2]) for (const dy of [-16, -12]) { ctx.beginPath(); ctx.arc(dx, dy, .75, 0, TAU); ctx.fill(); }
-  } else {
+  } else if (charIndex === 3) {
     ctx.fillStyle = '#f2d675'; ctx.beginPath();
     for (let i = 0; i < 10; i += 1) { const a = -Math.PI / 2 + i * Math.PI / 5; const r = i % 2 ? 2.4 : 5.4; ctx.lineTo(Math.cos(a) * r - 8, Math.sin(a) * r - 10); }
     ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (charIndex === 4) {
+    ctx.strokeStyle = '#ead7a2'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-10, -18); ctx.lineTo(10, -12); ctx.moveTo(-8, -11); ctx.lineTo(8, -19); ctx.stroke();
+    ctx.fillStyle = '#d7a85c';
+    for (const [x, y] of [[-10, -18], [10, -12], [-8, -11], [8, -19]]) { ctx.beginPath(); ctx.arc(x, y, 1.7, 0, TAU); ctx.fill(); ctx.stroke(); }
+  } else if (charIndex === 5) {
+    ctx.fillStyle = '#f3d47a';
+    ctx.beginPath(); ctx.moveTo(-11, -13); ctx.quadraticCurveTo(-8, -23, 0, -23); ctx.quadraticCurveTo(9, -22, 11, -13); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff0b2'; roundRect(ctx, -12, -16, 24, 5, 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f09a72'; ctx.beginPath(); ctx.arc(0, -24, 3.8, 0, TAU); ctx.fill(); ctx.stroke();
+  } else if (charIndex === 6) {
+    ctx.fillStyle = '#f8d2cf';
+    ctx.beginPath(); ctx.moveTo(7, -12); ctx.quadraticCurveTo(13, -18, 16, -12); ctx.quadraticCurveTo(14, -7, 8, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(7, -12); ctx.quadraticCurveTo(2, -18, 0, -12); ctx.quadraticCurveTo(2, -7, 7, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#b74f5b'; ctx.beginPath(); ctx.arc(7, -11, 2.6, 0, TAU); ctx.fill(); ctx.stroke();
+  } else if (charIndex === 7) {
+    ctx.fillStyle = '#d8b37c';
+    ctx.beginPath(); ctx.moveTo(-14, -8); ctx.quadraticCurveTo(0, -14, 14, -8); ctx.lineTo(13, -4); ctx.quadraticCurveTo(0, -10, -13, -4); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = mixColor(color, '#ffffff', .45); ctx.beginPath(); ctx.arc(13, -6, 3.2, 0, TAU); ctx.fill(); ctx.stroke();
   }
 }
 
@@ -467,6 +490,11 @@ function drawFace(ctx, state, facing, speed, t, charIndex) {
   else { ctx.beginPath(); ctx.arc(0, 3, 4, .2, Math.PI - .2); ctx.stroke(); }
   if (charIndex === 0 && !dead) { ctx.fillStyle = 'rgba(255,193,176,.58)'; ctx.beginPath(); ctx.ellipse(-9, 4, 2.4, 1.4, 0, 0, TAU); ctx.ellipse(9, 4, 2.4, 1.4, 0, 0, TAU); ctx.fill(); }
   if (charIndex === 1) { ctx.fillStyle = '#315a54'; ctx.beginPath(); ctx.arc(-9, 2, .75, 0, TAU); ctx.arc(9, 2, .75, 0, TAU); ctx.fill(); }
+  if (charIndex === 7 && !dead) {
+    ctx.strokeStyle = '#4d3540'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(-13, -5); ctx.lineTo(3, 1); ctx.stroke();
+    ctx.fillStyle = '#e8c98e'; ctx.beginPath(); ctx.arc(-5, eyeY, 3.4, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#7a4c3e'; for (const [dx, dy] of [[-6, eyeY - 1], [-4, eyeY + 1]]) { ctx.beginPath(); ctx.arc(dx, dy, .65, 0, TAU); ctx.fill(); }
+  }
 }
 
 export function drawPlayer(ctx, p, t) {
@@ -475,7 +503,7 @@ export function drawPlayer(ctx, p, t) {
     const x = finite(p.x); const y = finite(p.y); const w = Math.max(1, finite(p.w, 22)); const h = Math.max(1, finite(p.h, 26));
     const vx = finite(p.vx); const vy = finite(p.vy); const facing = p.facing === -1 ? -1 : 1;
     const state = ['idle', 'run', 'jump', 'fall', 'grab', 'climb', 'dead'].includes(p.state) ? p.state : 'idle';
-    const charIndex = Math.max(0, Math.min(3, Math.floor(finite(p.char)))) | 0;
+    const charIndex = Math.max(0, Math.min(CHARACTERS.length - 1, Math.floor(finite(p.char)))) | 0;
     const character = CHARACTERS[charIndex]; const time = finite(t); const speed = Math.abs(vx);
     let bob = state === 'idle' ? Math.sin(time * 3.1 + charIndex) * 1.35 : 0;
     let sx = 1; let sy = 1; let rotation = 0;
@@ -804,7 +832,7 @@ export function spawnEffect(kind, x, y) {
     for (let i = 0; i < count; i += 1) {
       const a = safeKind === 'dust' ? Math.PI + Math.random() * Math.PI : Math.random() * TAU;
       const speed = (safeKind === 'confetti' ? 45 : 18) + Math.random() * (safeKind === 'spark' ? 70 : 40);
-      particles.push({ kind: safeKind, x: finite(x), y: finite(y), vx: Math.cos(a) * speed, vy: Math.sin(a) * speed - (safeKind === 'confetti' ? 50 : 8), life: safeKind === 'confetti' ? 1.6 : .45 + Math.random() * .45, max: safeKind === 'confetti' ? 1.6 : .8, size: 1.5 + Math.random() * 3, color: CHARACTERS[i % 4].color, spin: Math.random() * TAU });
+      particles.push({ kind: safeKind, x: finite(x), y: finite(y), vx: Math.cos(a) * speed, vy: Math.sin(a) * speed - (safeKind === 'confetti' ? 50 : 8), life: safeKind === 'confetti' ? 1.6 : .45 + Math.random() * .45, max: safeKind === 'confetti' ? 1.6 : .8, size: 1.5 + Math.random() * 3, color: CHARACTERS[i % CHARACTERS.length].color, spin: Math.random() * TAU });
     }
     if (particles.length > 220) particles.splice(0, particles.length - 220);
   } catch (_) { /* no-op */ }
@@ -843,7 +871,7 @@ export function drawLogo(ctx, cx, cy, scale, t) {
       ctx.fillStyle = 'rgba(244,104,94,.42)'; ctx.strokeStyle = 'rgba(57,47,61,.35)'; ctx.lineWidth = 1.5; ctx.save(); ctx.translate(-133, -61); ctx.rotate(-.09); ctx.fillRect(-25, -8, 50, 17); ctx.strokeRect(-25, -8, 50, 17); ctx.restore(); ctx.save(); ctx.translate(133, -60); ctx.rotate(.08); ctx.fillRect(-25, -8, 50, 17); ctx.strokeRect(-25, -8, 50, 17); ctx.restore();
       ctx.font = '900 48px "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.lineWidth = 8; ctx.strokeStyle = '#342d39'; ctx.strokeText('毛線綁一起', 0, -10);
-      const grad = ctx.createLinearGradient(-130, 0, 130, 0); CHARACTERS.forEach((c, i) => grad.addColorStop(i / 3, c.color));
+      const grad = ctx.createLinearGradient(-130, 0, 130, 0); CHARACTERS.forEach((c, i) => grad.addColorStop(i / Math.max(1, CHARACTERS.length - 1), c.color));
       ctx.fillStyle = grad; ctx.fillText('毛線綁一起', 0, -10);
       ctx.font = '900 14px system-ui, sans-serif'; ctx.fillStyle = '#58465b'; ctx.fillText('Y A R N B O U N D', 0, 27);
       ctx.strokeStyle = CHARACTERS[1].color; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-160, 25); ctx.bezierCurveTo(-125, 48, -98, 11, -65, 31); ctx.stroke();
@@ -856,7 +884,7 @@ export function drawLogo(ctx, cx, cy, scale, t) {
 export function drawPortrait(ctx, char, x, y, size, t) {
   try {
     if (!contextOK(ctx)) return;
-    const index = Math.max(0, Math.min(3, Math.floor(finite(char)))) | 0; const xx = finite(x); const yy = finite(y); const ss = Math.max(1, finite(size, 64)); const time = finite(t);
+    const index = Math.max(0, Math.min(CHARACTERS.length - 1, Math.floor(finite(char)))) | 0; const xx = finite(x); const yy = finite(y); const ss = Math.max(1, finite(size, 64)); const time = finite(t);
     withState(ctx, () => {
       ctx.fillStyle = 'rgba(38,29,42,.2)'; roundRect(ctx, xx + ss * .04, yy + ss * .06, ss * .94, ss * .94, ss * .12); ctx.fill();
       ctx.fillStyle = mixColor(CHARACTERS[index].color, '#fff1c9', .82); ctx.strokeStyle = '#3a303e'; ctx.lineWidth = Math.max(1.5, ss * .038);

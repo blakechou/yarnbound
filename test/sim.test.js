@@ -176,3 +176,25 @@ test('goal: everyone must be inside', () => {
   run(g, 200, { 1: { r: true }, 2: { r: true } });
   assert.equal(g.phase, 'win');
 });
+
+test('eight players spawn out of walls in every level and the chain holds', () => {
+  for (const def of LEVELS) {
+    const g = new Game(def);
+    for (let id = 1; id <= 8; id++) g.addPlayer(id, 'p' + id, id - 1);
+    for (const p of g.players) assert.ok(!g.overlapsSolid(p.x, p.y, p.w, p.h), `${def.name}: player ${p.id} spawned in a wall`);
+    run(g, 60);
+    for (let i = 0; i + 1 < g.players.length; i++) assert.ok(dist(g.players[i], g.players[i + 1]) <= LINK_MAX + 4, `${def.name}: link ${i} overstretched`);
+  }
+});
+
+test('a chain of eight hanging from one anchored player does not stretch', () => {
+  const g = new Game({ ...flat(), map: ['..............................', ...Array(40).fill('..............................'), '.S............................', '##############################'] });
+  for (let id = 1; id <= 8; id++) g.addPlayer(id, 'p' + id, id - 1);
+  const top = g.players[0];
+  top.x = 400; top.y = 40; top.anchor = { x: top.x, y: top.y };
+  g.players.slice(1).forEach((p, i) => { p.x = 400 + (i % 2 ? 60 : -60); p.y = 40 + (i + 1) * 30; p.vx = p.vy = 0; });
+  run(g, 240, { 1: { g: true } });
+  let worst = 0;
+  for (let i = 0; i + 1 < g.players.length; i++) worst = Math.max(worst, dist(g.players[i], g.players[i + 1]));
+  assert.ok(worst <= LINK_MAX + 3, `worst link ${worst.toFixed(1)}`);
+});

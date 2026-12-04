@@ -22,7 +22,7 @@ test('players join with distinct characters; the first is host', () => {
   assert.equal(last(inbox[2], 'welcome').code, 'ABCD');
 });
 
-test('a fifth player is refused', () => {
+test('a player past the room limit is refused', () => {
   const { room, inbox } = setup(MAX_PLAYERS);
   inbox[9] = [];
   room.connect(9, m => inbox[9].push(m));
@@ -63,4 +63,14 @@ test('joining mid-game puts the newcomer into the level', () => {
   room.handle(5, { t: 'join', name: 'late' });
   assert.equal(last(inbox[5], 'level').index, 1);
   assert.equal(room.game.players.length, 2);
+});
+
+test('eight players fit, each with their own character', () => {
+  assert.equal(MAX_PLAYERS, 8);
+  const { room, inbox } = setup(8);
+  assert.equal(room.order.length, 8);
+  const chars = last(inbox[1], 'lobby').players.map(p => p.char).sort();
+  assert.deepEqual(chars, [0, 1, 2, 3, 4, 5, 6, 7]);
+  room.handle(8, { t: 'char', char: 99 });   // out of range is ignored
+  assert.ok(last(inbox[1], 'lobby').players.every(p => p.char >= 0 && p.char < 8));
 });

@@ -5,7 +5,8 @@
 import { Game } from './sim.js';
 import { LEVELS } from './levels.js';
 
-export const MAX_PLAYERS = 4;
+export const MAX_PLAYERS = 8;
+export const NUM_CHARS = 8;   // characters in art.js CHARACTERS
 const SNAP_EVERY = 2;   // send a snapshot every 2 ticks (30 Hz); clients interpolate
 
 export function cleanName(s) {
@@ -45,8 +46,8 @@ export class Room {
 
   freeChar(pref) {
     const taken = new Set([...this.clients.values()].filter(c => c.joined).map(c => c.char));
-    if (pref >= 0 && pref < 4 && !taken.has(pref)) return pref;
-    for (let i = 0; i < 4; i++) if (!taken.has(i)) return i;
+    if (pref >= 0 && pref < NUM_CHARS && !taken.has(pref)) return pref;
+    for (let i = 0; i < NUM_CHARS; i++) if (!taken.has(i)) return i;
     return 0;
   }
 
@@ -93,7 +94,7 @@ export class Room {
     switch (m.t) {
       case 'join': {
         if (client.joined) return;
-        if (this.order.length >= MAX_PLAYERS) { client.send({ t: 'error', msg: '房間已滿（最多 4 人）', fatal: true }); return; }
+        if (this.order.length >= MAX_PLAYERS) { client.send({ t: 'error', msg: `房間已滿（最多 ${MAX_PLAYERS} 人）`, fatal: true }); return; }
         client.name = cleanName(m.name);
         client.char = this.freeChar(Number(m.char));
         client.joined = true;
@@ -109,7 +110,7 @@ export class Room {
         if (!client.joined || this.inGame) return;
         const want = Number(m.char);
         if ([...this.clients.values()].some(c => c !== client && c.joined && c.char === want)) return;
-        if (want >= 0 && want < 4) client.char = want;
+        if (Number.isInteger(want) && want >= 0 && want < NUM_CHARS) client.char = want;
         this.sendLobby();
         break;
       }

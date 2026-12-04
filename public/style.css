@@ -286,6 +286,9 @@ button.taken {
 }
 
 #player-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
   width: min(100%, 600px);
   max-width: 100%;
   margin: 0;
@@ -299,7 +302,7 @@ button.taken {
   align-items: center;
   gap: 12px;
   min-height: 62px;
-  margin: 8px 0;
+  margin: 0;
   padding: 7px 13px 7px 8px;
   border: 3px solid var(--outline);
   border-radius: 3px;
@@ -478,20 +481,34 @@ button.char span {
   .card { padding: 22px 20px; }
   .row { flex-direction: column; align-items: stretch; }
   .row > * { width: 100%; flex-basis: auto; }
-  #char-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-  #char-picker > button.char { min-height: 94px; flex-direction: row; justify-content: flex-start; }
+  #player-list { grid-template-columns: 1fr; gap: 6px; }
+  #char-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+  #char-picker > button.char { min-height: 78px; padding: 6px 4px; gap: 2px; }
+  button.char canvas { width: 50px; height: 50px; }
+  button.char span { font-size: 0.76rem; }
   #hud { flex-wrap: wrap; gap: 5px; }
   #hud-controls { display: none; }
+}
+
+@media (max-width: 419px) {
+  #char-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  #char-picker > button.char { min-height: 62px; flex-direction: row; justify-content: flex-start; padding: 4px 8px; }
+  button.char canvas { width: 46px; height: 46px; }
 }
 
 @media (max-height: 620px) and (orientation: landscape) {
   #logo { width: 310px; max-height: 128px; }
   #lobby { padding-top: 12px; }
-  #char-picker { grid-template-columns: repeat(4, minmax(90px, 1fr)); }
-  #char-picker > button.char { min-height: 78px; flex-direction: row; padding: 5px; }
+  #char-picker { width: min(100%, 960px); grid-template-columns: repeat(4, minmax(90px, 1fr)); gap: 7px; }
+  #char-picker > button.char { min-height: 68px; flex-direction: row; padding: 4px; }
   button.char canvas { width: 52px; height: 52px; }
-  #player-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
-  #player-list > li.player { margin: 0; }
+  #player-list { grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+}
+
+@media (min-width: 760px) and (max-height: 620px) and (orientation: landscape) {
+  #char-picker { grid-template-columns: repeat(8, minmax(72px, 1fr)); }
+  #char-picker > button.char { min-height: 72px; flex-direction: column; gap: 1px; }
+  button.char canvas { width: 44px; height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

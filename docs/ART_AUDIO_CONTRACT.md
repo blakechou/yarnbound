@@ -1,6 +1,6 @@
 # 毛線綁一起 (Yarnbound): art & audio contract
 
-An original 2D co-op platformer for 1–4 online players. The players are small, round
+An original 2D co-op platformer for 1–8 online players. The players are small, round
 **yarn-ball critters** tied together in a chain by **yarn**. They walk, jump, grab onto
 surfaces and hooks, swing on the yarn and climb it to help each other through levels.
 Everything here (characters, names, art, music, look) must be original.
@@ -32,11 +32,11 @@ Do not edit any other file.
 ```js
 export const TILE = 32;
 
-// The four playable critters, in slot order 0..3. Original names (Chinese + English),
+// The eight playable critters, in slot order 0..7. Original names (Chinese + English),
 // one distinct main colour each, readable on every background theme.
 export const CHARACTERS = [
   { id: 0, name: '…', nameEn: '…', color: '#rrggbb', desc: '短短一句中文介紹' },
-  // … 4 entries
+  // … 8 entries
 ];
 
 // Level background (parallax), fills the whole view. Called with an identity
@@ -54,7 +54,7 @@ export function drawTile(ctx, type, x, y, mask, theme, t) {}
 //   vx, vy,              // velocity px/s
 //   facing,              // 1 right, -1 left
 //   state,               // 'idle' | 'run' | 'jump' | 'fall' | 'grab' | 'climb' | 'dead'
-//   char,                // 0..3 index into CHARACTERS
+//   char,                // 0..7 index into CHARACTERS
 //   name,                // player nickname (string) — draw it small above the head
 //   isMe,                // true for the local player (e.g. a small marker/arrow)
 // }
@@ -88,6 +88,9 @@ export function drawLogo(ctx, cx, cy, scale, t) {}
 // A critter portrait for the lobby's character picker (screen px, size × size box).
 export function drawPortrait(ctx, char, x, y, size, t) {}
 ```
+
+`CHARACTERS.length` is the source of truth for character count. Art code must not assume
+four characters when clamping indices, cycling colours, or distributing gradients.
 
 Look and feel: soft, cosy, hand-made — felt, wool, buttons, stitches, cardboard. Each theme
 has its own palette: `yarnroom` (warm wooden knitting room), `garden` (green, flowers),
@@ -148,7 +151,7 @@ Redraw everything in a bright **papercraft** style: the world is made of layered
 card. Bold dark outlines (2–3 px), flat bright colours with one or two paper tones, soft drop
 shadows between paper layers, slightly torn/deckled edges, subtle paper-fibre or kraft texture,
 visible fold lines and paper fasteners/tape where it fits. Critters become **paper-cut yarn
-critters** (same 4 characters, names and main colours kept): flat layered shapes with outlines,
+critters** (all 8 characters, names and main colours kept): flat layered shapes with outlines,
 expressive faces. The yarn rope stays thick and woolly so it reads clearly against paper.
 UI (`style.css`): paper cards with torn edges, tape strips, bold outlined buttons, same ids/classes.
 Must stay original — do not imitate any existing game's look.

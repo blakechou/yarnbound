@@ -12,9 +12,11 @@ const ctx = canvas.getContext('2d');
 function safe(fn, ...args) {
   try { return fn && fn(...args); } catch (e) { if (!safe.warned) { console.warn(e); safe.warned = true; } }
 }
-const CHARS = (art.CHARACTERS && art.CHARACTERS.length === 4) ? art.CHARACTERS : [
+const CHARS = (art.CHARACTERS && art.CHARACTERS.length >= 8) ? art.CHARACTERS : [
   { name: '紅', color: '#e85d5d' }, { name: '藍', color: '#4f8fe8' },
-  { name: '黃', color: '#f2c14e' }, { name: '綠', color: '#5cbf7a' }];
+  { name: '黃', color: '#f2c14e' }, { name: '綠', color: '#5cbf7a' },
+  { name: '紫', color: '#9a6be0' }, { name: '橘', color: '#f08a3c' },
+  { name: '青', color: '#3cc4d8' }, { name: '棕', color: '#9a6a4a' }];
 
 // ---------------------------------------------------------------------------
 // State
@@ -171,7 +173,7 @@ function renderLobby() {
   const L = S.lobby;
   if (!L) return;
   $('room-code').textContent = L.code;
-  $('share-hint').textContent = `把房間代碼 ${L.code} 或邀請連結傳給朋友（最多 4 人）`;
+  $('share-hint').textContent = `把房間代碼 ${L.code} 或邀請連結傳給朋友（最多 8 人）`;
   const me = L.players.find(p => p.id === S.myId);
   const list = $('player-list');
   list.innerHTML = '';

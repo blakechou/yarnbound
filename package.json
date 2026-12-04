@@ -1,7 +1,7 @@
 {
   "name": "yarnbound",
   "version": "0.1.0",
-  "description": "毛線綁一起 Yarnbound — an original online co-op platformer for 1-4 players tied together by yarn",
+  "description": "毛線綁一起 Yarnbound — an original online co-op platformer for 1-8 players tied together by yarn",
   "type": "module",
   "private": true,
   "scripts": {
