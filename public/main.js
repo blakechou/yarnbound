@@ -40,6 +40,7 @@ function show(name) {
   S.screen = name;
   for (const id of ['menu', 'lobby']) $(id).classList.toggle('hidden', id !== name);
   $('hud').classList.toggle('hidden', name !== 'game');
+  document.body.classList.toggle('in-game', name === 'game');
   if (name !== 'game') setPaused(false);
   updateTouchUI();
   if (name === 'game' && S.touch && innerHeight > innerWidth) toast('把手機橫過來玩比較好操作 📱↔', 3500);
@@ -71,7 +72,7 @@ if (params.get('room')) $('join-code').value = params.get('room').toUpperCase();
 
 function firstGesture() {
   safe(audio.initAudio);
-  safe(audio.setVolume, Number($('vol-music').value), Number($('vol-sfx').value));
+  applyVolume();
   if (S.screen === 'menu') safe(audio.playMusic, 'menu');
 }
 window.addEventListener('pointerdown', firstGesture, { once: true });
@@ -140,9 +141,28 @@ $('btn-leave').onclick = $('btn-quit').onclick = () => {
 $('btn-resume').onclick = () => setPaused(false);
 $('btn-restart').onclick = () => { send({ t: 'restart' }); setPaused(false); };
 $('btn-to-lobby').onclick = () => { send({ t: 'lobby' }); setPaused(false); };
-for (const id of ['vol-music', 'vol-sfx']) {
-  $(id).oninput = () => safe(audio.setVolume, Number($('vol-music').value), Number($('vol-sfx').value));
+// volume: sliders in the pause menu + a mute toggle that is always on screen (remembered)
+let muted = localStorage.getItem('yarnbound-muted') === '1';
+function applyVolume() {
+  safe(audio.setVolume, muted ? 0 : Number($('vol-music').value), muted ? 0 : Number($('vol-sfx').value));
+  const b = $('btn-mute');
+  b.textContent = muted ? '🔇' : '🔊';
+  b.title = b.ariaLabel = muted ? '開啟聲音' : '關閉聲音';
+  b.classList.toggle('muted', muted);
 }
+function toggleMute() {
+  muted = !muted;
+  try { localStorage.setItem('yarnbound-muted', muted ? '1' : '0'); } catch { /* private mode */ }
+  applyVolume();
+}
+for (const id of ['vol-music', 'vol-sfx']) {
+  $(id).oninput = () => { if (muted) { muted = false; try { localStorage.setItem('yarnbound-muted', '0'); } catch {} } applyVolume(); };
+}
+$('btn-mute').onclick = e => { e.currentTarget.blur(); toggleMute(); };
+window.addEventListener('keydown', e => {
+  if (e.code === 'KeyM' && !(e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT'))) toggleMute();
+});
+applyVolume();
 
 // ---------------------------------------------------------------------------
 // Lobby

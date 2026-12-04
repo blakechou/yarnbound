@@ -70,3 +70,24 @@ body.touch .controls-help:not(.touch-help) { display: none; }
   #pause button { margin-top: 6px; padding-top: 6px; padding-bottom: 6px; }
   .controls-help { font-size: 0.85em; line-height: 1.5; margin: 4px 0 8px; }
 }
+
+/* ---- mute toggle (all screens) ---- */
+.mute-btn {
+  position: absolute; z-index: 25;
+  top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+  width: 48px; height: 48px; min-width: 0; min-height: 0; padding: 0;
+  border-radius: 14px; border: 3px solid rgba(52, 45, 59, 0.7);
+  background: rgba(255, 240, 200, 0.85); font-size: 22px; line-height: 1;
+  box-shadow: 0 4px 0 rgba(30, 22, 34, 0.35); clip-path: none; outline: none;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.mute-btn::before, .mute-btn::after { display: none !important; }
+.mute-btn.muted { background: rgba(140, 130, 150, 0.85); }
+/* in game: sit below the HUD bar, next to the touch buttons */
+body.in-game .mute-btn { top: 58px; }
+body.in-game.touch .mute-btn { right: calc(max(10px, env(safe-area-inset-right)) + 180px); width: 52px; height: 52px; }
+@media (max-height: 420px) {
+  body.in-game.touch .mute-btn { top: 52px; width: 46px; height: 46px; right: calc(max(10px, env(safe-area-inset-right)) + 162px); }
+  #tb-map { right: calc(max(10px, env(safe-area-inset-right)) + 54px); }
+  #tb-emote { right: calc(max(10px, env(safe-area-inset-right)) + 108px); }
+}
