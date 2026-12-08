@@ -162,3 +162,15 @@ test('a two-plate door needs both plates, unless you are alone in the room', () 
   b.x = duo.lv.buttons[1].x; run(duo, 30);
   assert.equal(duo.lv.doors[0].open, 1);
 });
+
+test('a team lift counts riders who hold on to it', () => {
+  const def = { name: 'x', map: ['......', '......', '......', '.S....', '#....#', '#....#', '######'],
+    movers: [{ path: [[1, 4], [1, 1]], w: 4, speed: 70, riders: 4 }] };
+  const g = new Game(def); const a = g.addPlayer(1, 'a', 0), b = g.addPlayer(2, 'b', 1);
+  const m = g.lv.movers[0];
+  a.x = m.x + 10; b.x = m.x + 60; a.y = b.y = m.y - 26.01;
+  run(g, 20, { 1: { g: true }, 2: {} });
+  assert.ok(a.anchor && a.anchor.mover === m, 'a holds on to the lift');
+  assert.equal(m.load, 2);
+  assert.ok(m.y < 4 * TILE - 10, 'the lift is rising');
+});

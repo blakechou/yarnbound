@@ -154,6 +154,7 @@ function level3() {
   b.set(88, 14, 'C');
   // a riding lift up a glossy wall: it only rises with the whole team on board
   b.rect(102, 7, 111, 14, '|');
+  b.rect(98, 15, 101, 16, '.');          // the lift rests level with the floor over a shallow shaft
   b.rect(112, 7, 135, 21);
   b.set(110, 6, 'C');
   // gate 6 opens with i (or j behind it); gate 7 SHUTS while i is held
@@ -177,7 +178,7 @@ function level3() {
     timers: { A: 2.2, E: 1.6 },
     movers: [
       { path: [[46, 13], [63, 13]], w: 3, speed: 70 },
-      { path: [[98, 14], [98, 7]], w: 4, speed: 70, riders: 4 },
+      { path: [[98, 15], [98, 7]], w: 4, speed: 70, riders: 4 },
     ],
     needles: { period: 2.0, out: 0.5, wave: 0 },
     map: b.map(),

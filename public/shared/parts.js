@@ -245,15 +245,18 @@ export const P = {
       k.x += len + 8;
     };
   },
-  // a lift up a glossy wall h (≤ 7) tall that rises only with the whole team on it
+  // a lift up a glossy wall h (≤ 7) tall that rises only with the whole team on it. It rests
+  // level with the floor over a shallow shaft, so you walk on and nobody gets stuck under it.
   lift(h, riders = 4) {
     return k => {
       const x = k.x, top = k.F - h;
-      k.ground(x, x + 4, k.F);
-      k.movers.push({ path: [[x + 1, k.F - 1], [x + 1, top]], w: 4, speed: 70, riders });
+      k.ground(x, x, k.F);
+      k.ground(x + 1, x + 4, k.F + 2);
+      k.movers.push({ path: [[x + 1, k.F], [x + 1, top]], w: 4, speed: 70, riders });
       k.ground(x + 5, x + 12, top);
       k.b.rect(x + 5, top, x + 5, k.F - 1, '|');
-      k.route(['ride', [x + 2, k.F - 1], [x + 6, x + 12, top], Math.ceil((h - 1) * 32 / 70 * 60) + 60]);
+      k.route(['walk', [x - 2, k.F], [x + 1, x + 4, k.F], 1]);
+      k.route(['ride', [x + 2, k.F], [x + 6, x + 12, top], Math.ceil(h * 32 / 70 * 60) + 60]);
       k.F = top; k.x = x + 13;
     };
   },

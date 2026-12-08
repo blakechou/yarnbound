@@ -281,7 +281,7 @@ export class Game {
     if (!p.input.d || p.anchor) {
       for (const m of this.lv.movers) {
         if (x + PW <= m.x || x >= m.x + m.w) continue;
-        if (m.y >= feetOld - 0.01 - Math.max(0, m.dy) && m.y <= feetNew + Math.max(0, -m.dy)) {
+        if (m.y >= feetOld - 0.01 - Math.abs(m.dy) && m.y <= feetNew + Math.max(0, -m.dy)) {   // a rising lift may pass the feet this frame
           if (best === null || m.y <= best) { best = m.y; mover = m; }
         }
       }
@@ -616,7 +616,9 @@ export class Game {
       if (m.len > 0) {
         if (m.riders) {
           // a riding lift: goes up while enough critters stand on it (never more than are in the room)
-          m.load = this.players.filter(p => !p.dead && !p.anchor && p.x + PW > m.x && p.x < m.x + m.w && Math.abs(p.y + PH - m.y) < 3).length;
+          // count critters held up by the lift itself (standing or holding on), not the floor beside it
+          m.load = this.players.filter(p => !p.dead && (p.anchor ? p.anchor.mover === m
+            : p.vy >= 0 && (this.standingOn(p) || {}).mover === m)).length;
           m.dir = m.load >= Math.max(1, Math.min(m.riders, this.players.length)) ? 1 : -1;
           m.s = Math.max(0, Math.min(m.len, m.s + m.dir * m.speed * DT));
         } else if (m.when) {

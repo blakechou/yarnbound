@@ -93,7 +93,8 @@ const checks = [
   [L(2), 'L2 hook(147,4) -> goal ledge', () => hookTo(L(2), [147, 4], onGroundIn(150, 169, 7), 1)],
   // 3 一起踩
   ...chain(L(3), [[[28, 15], 13, 1, 31, 33], [[76, 15], 13, 1, 79, 81]]),
-  [L(3), 'L3 riding lift -> roof', () => trySeq(L(3), (g, p) => standAt(g, p, 99, 14), f => (f < 260 ? {} : { r: true }), onGroundIn(102, 135, 7), 500)],
+  [L(3), 'L3 walk onto the lift', () => walkTo(L(3), [95, 15], (g, p) => !!g.standingOn(p) && g.standingOn(p).mover === g.lv.movers[1], 1)],
+  [L(3), 'L3 riding lift -> roof', () => trySeq(L(3), (g, p) => standAt(g, p, 99, 15), f => (f < 280 ? {} : { r: true }), onGroundIn(102, 135, 7), 500)],
   [L(3), 'L3 roof -> backwards belt -> goal floor', () => walkTo(L(3), [134, 7], onGroundIn(161, 189, 11), 1)],
   // 4 剪刀工坊
   [L(4), 'L4 paper floor', () => walkTo(L(4), [72, 16], onGroundIn(96, 134, 16), 1)],
