@@ -101,7 +101,7 @@ async function enter(how) {
   if (S.net) return;
   setBusy(true);
   try {
-    const join = { t: 'join', name: myName(), char: prefChar() };
+    const join = { t: 'join', name: myName(), char: prefChar(), cleared: [...myCleared()] };
     S.net = how === 'host'
       ? await hostRoom(onMessage, onNetClose)
       : await joinRoom($('join-code').value, onMessage, onNetClose);
@@ -119,6 +119,15 @@ function myName() {
   return n;
 }
 const prefChar = () => Number(localStorage.getItem('yb-char') || 0);
+// levels this browser has cleared (unlocks the next ones in any room you play in)
+function myCleared() {
+  try { return new Set((JSON.parse(localStorage.getItem('yb-cleared')) || []).filter(Number.isInteger)); }
+  catch { return new Set(); }
+}
+function saveCleared(i) {
+  const c = myCleared(); c.add(i);
+  try { localStorage.setItem('yb-cleared', JSON.stringify([...c].sort((a, b) => a - b))); } catch { /* private mode */ }
+}
 
 $('btn-create').onclick = () => { safe(audio.sfx, 'click'); enter('host'); };
 $('btn-join').onclick = () => {
@@ -134,7 +143,7 @@ $('btn-copy').onclick = async () => {
   try { await navigator.clipboard.writeText(url); toast('已複製邀請連結'); }
   catch { prompt('把這個連結傳給朋友：', url); }
 };
-$('btn-start').onclick = () => { safe(audio.sfx, 'click'); send({ t: 'start', level: Number($('level-select').value) }); };
+$('btn-start').onclick = () => { safe(audio.sfx, 'click'); send({ t: 'start', level: S.pick }); };
 $('btn-leave').onclick = $('btn-quit').onclick = () => {
   const net = S.net; S.net = null; if (net) net.close();
   S.level = null; S.lobby = null; show('menu'); safe(audio.playMusic, 'menu');
@@ -208,11 +217,43 @@ function renderLobby() {
   const host = L.host === S.myId;
   $('host-controls').classList.toggle('hidden', !host);
   $('wait-host').classList.toggle('hidden', host);
-  const sel = $('level-select');
-  if (sel.options.length !== L.levels.length) {
-    sel.innerHTML = L.levels.map((n, i) => `<option value="${i}">第 ${i + 1} 關：${n}</option>`).join('');
-  }
+  if (host) renderLevelPicker(L);
   if (L.finished) toast('全部過關了！太厲害了 🎉', 5000);
+}
+
+// Chapter tabs + a grid of the chapter's levels. Locked levels show a padlock; a level opens
+// once the one before it is cleared (by anyone in the room).
+function renderLevelPicker(L) {
+  const per = L.perChapter || 8, unlocked = L.unlocked || 1, cleared = new Set(L.cleared || []);
+  if (!Number.isInteger(S.pick) || S.pick >= unlocked) S.pick = unlocked - 1;
+  if (!Number.isInteger(S.tab) || S.tab * per >= unlocked) S.tab = Math.floor(S.pick / per);
+  const tabs = $('chapter-tabs');
+  tabs.innerHTML = '';
+  (L.chapters || []).forEach((name, c) => {
+    const b = document.createElement('button');
+    const open = c * per < unlocked;
+    b.className = 'chapter-tab' + (c === S.tab ? ' selected' : '');
+    b.disabled = !open;
+    const done = Array.from({ length: per }, (_, i) => cleared.has(c * per + i)).filter(Boolean).length;
+    b.innerHTML = `<span>${open ? '' : '🔒 '}${name.split('　')[0]}</span><small>${open ? `${name.split('　')[1] || ''}　${done}/${per}` : '還沒解鎖'}</small>`;
+    b.onclick = () => { S.tab = c; safe(audio.sfx, 'click'); renderLevelPicker(L); };
+    tabs.append(b);
+  });
+  const grid = $('level-grid');
+  grid.innerHTML = '';
+  for (let i = 0; i < per; i++) {
+    const li = S.tab * per + i;
+    if (li >= L.levels.length) break;
+    const b = document.createElement('button');
+    const locked = li >= unlocked;
+    b.className = 'level-btn' + (li === S.pick ? ' selected' : '') + (cleared.has(li) ? ' cleared' : '');
+    b.disabled = locked;
+    b.innerHTML = `<b>${S.tab + 1}-${i + 1}</b><span>${locked ? '🔒' : L.levels[li]}</span>${cleared.has(li) ? '<i>✓</i>' : ''}`;
+    b.title = locked ? '先通過前一關才會解鎖' : L.levels[li];
+    b.onclick = () => { S.pick = li; safe(audio.sfx, 'click'); renderLevelPicker(L); };
+    grid.append(b);
+  }
+  $('btn-start').textContent = `開始 ${Math.floor(S.pick / per) + 1}-${S.pick % per + 1}！`;
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +285,10 @@ function onMessage(m) {
       break;
     }
     case 'level': startLevel(m); break;
+    case 'cleared':
+      saveCleared(m.level);
+      if (m.level + 1 < (S.level ? S.level.total : 24) && (m.level + 1) % 8 === 0) toast(`解鎖了新的章節！`, 3500);
+      break;
     case 'snap':
       S.snaps.push({ time: performance.now(), s: m.s });
       if (S.snaps.length > 30) S.snaps.splice(0, S.snaps.length - 30);
@@ -274,7 +319,10 @@ function startLevel(m) {
   S.lastPhase = 'play';
   S.camInit = false;
   show('game');
-  $('hud-level').textContent = `第 ${m.index + 1}/${m.total} 關：${m.def.name}`;
+  const per = 8, ch = Number.isInteger(m.def.chapter) ? m.def.chapter : Math.floor(m.index / per);
+  const no = Number.isInteger(m.def.inChapter) ? m.def.inChapter : m.index % per;
+  $('hud-level').textContent = `${ch + 1}-${no + 1}：${m.def.name}`;
+  S.pick = Math.min(m.index + 1, m.total - 1); S.tab = undefined;   // back in the lobby, offer the next level
   safe(audio.playMusic, lv.theme);
   toast((S.touch && m.def.touchHint) || m.def.hint || m.def.name, 6000);
 }
@@ -588,9 +636,14 @@ resize();
 
 function buildTileCache() {
   const L = S.level, lv = L.lv;
-  const cv = document.createElement('canvas');
-  cv.width = lv.w * TILE; cv.height = lv.h * TILE;
-  const c = cv.getContext('2d');
+  // pre-rendered in strips ≤ 4096 px wide (long levels would exceed phone canvas limits)
+  const STRIP = 128;   // tiles
+  const strips = [];
+  for (let sx = 0; sx < lv.w; sx += STRIP) {
+    const cv = document.createElement('canvas');
+    cv.width = Math.min(STRIP, lv.w - sx) * TILE; cv.height = lv.h * TILE;
+    strips.push({ x: sx * TILE, cv, c: cv.getContext('2d') });
+  }
   // tile kind as the art draws it: solid / slick (can't grab) / belt / oneway / spikes
   const kindAt = (x, y) => {
     if (x < 0 || y < 0 || x >= lv.w || y >= lv.h) return -1;
@@ -603,9 +656,15 @@ function buildTileCache() {
     if (!t || t === 'crumble') continue;   // paper blocks are drawn live
     const same = (xx, yy) => kindAt(xx, yy) === t || (t !== 'oneway' && t !== 'spikes' && kindAt(xx, yy) === -1 && yy >= 0 && yy < lv.h);
     const mask = (same(x, y - 1) ? 1 : 0) | (same(x + 1, y) ? 2 : 0) | (same(x, y + 1) ? 4 : 0) | (same(x - 1, y) ? 8 : 0);
-    safe(art.drawTile, c, t, x * TILE, y * TILE, mask, lv.theme, 0);
+    // draw into its own strip and, near an edge, the neighbour (tile art may overhang a little)
+    for (const st of strips) {
+      if (x * TILE < st.x - TILE || x * TILE > st.x + st.cv.width) continue;
+      st.c.save(); st.c.translate(-st.x, 0);
+      safe(art.drawTile, st.c, t, x * TILE, y * TILE, mask, lv.theme, 0);
+      st.c.restore();
+    }
   }
-  L.tileCache = cv;
+  L.tileCache = strips.map(({ x, cv }) => ({ x, cv }));
   // conveyor runs (one prop per horizontal run of same-direction belt tiles)
   L.belts = [];
   for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
@@ -709,7 +768,7 @@ function frame(now) {
   lv.doors.forEach((d, i) => safe(art.drawProp, ctx, 'door', d.x, d.y, d.w, d.h,
     { open: s.doors[i] || 0, id: L.doorInfo[i].label, ...L.doorInfo[i], timer: (s.timers && s.timers[i]) || 0 }, lv.theme, t));
 
-  ctx.drawImage(L.tileCache, 0, 0);
+  for (const st of L.tileCache) ctx.drawImage(st.cv, st.x, 0);
 
   // paper blocks: wobble while about to tear, gone for a while after
   lv.crumbles.forEach((cr, i) => {

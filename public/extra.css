@@ -91,3 +91,23 @@ body.in-game.touch .mute-btn { right: calc(max(10px, env(safe-area-inset-right))
   #tb-map { right: calc(max(10px, env(safe-area-inset-right)) + 54px); }
   #tb-emote { right: calc(max(10px, env(safe-area-inset-right)) + 108px); }
 }
+
+/* ---- chapter / level picker (lobby, host only) ---- */
+#host-controls { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+#chapter-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.chapter-tab { display: flex; flex-direction: column; align-items: center; padding: 6px 4px; line-height: 1.2; min-height: 0; }
+.chapter-tab small { font-size: 0.72em; opacity: 0.85; font-weight: 600; }
+.chapter-tab.selected { background: var(--berry, #ec6573); color: #fff; }
+#level-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.level-btn { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 6px 4px; min-height: 58px; line-height: 1.2; font-size: 0.9em; }
+.level-btn b { font-size: 0.85em; opacity: 0.8; }
+.level-btn span { font-weight: 800; }
+.level-btn i { position: absolute; top: 2px; right: 6px; font-style: normal; color: #2f8a4a; font-weight: 900; }
+.level-btn.selected { outline: 3px solid var(--gold, #f4c84d); outline-offset: 1px; background: var(--teal, #49aaa0); color: #fff; }
+.level-btn.selected i { color: #fff; }
+.level-btn:disabled { opacity: 0.55; }
+@media (max-width: 480px) {
+  #level-grid { grid-template-columns: repeat(2, 1fr); }
+  .chapter-tab small { display: none; }
+}

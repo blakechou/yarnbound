@@ -150,3 +150,15 @@ test('moving scissors patrol their path', () => {
   assert.ok(sc.x > 2 * TILE + 50);
   assert.ok(g.snapshot().cutters[0][0] > 2 * TILE);
 });
+
+test('a two-plate door needs both plates, unless you are alone in the room', () => {
+  const def = { name: 'x', map: ['......A.', '.Sa.b.A.', '########'], doors: { A: 'a+b' } };
+  const solo = new Game(def); const p = solo.addPlayer(1, 'a', 0);
+  p.x = solo.lv.buttons[0].x; run(solo, 30);
+  assert.equal(solo.lv.doors[0].open, 1);
+  const duo = new Game(def); const a = duo.addPlayer(1, 'a', 0); const b = duo.addPlayer(2, 'b', 1);
+  a.x = duo.lv.buttons[0].x; b.x = a.x - 40; run(duo, 30);
+  assert.equal(duo.lv.doors[0].open, 0);
+  b.x = duo.lv.buttons[1].x; run(duo, 30);
+  assert.equal(duo.lv.doors[0].open, 1);
+});

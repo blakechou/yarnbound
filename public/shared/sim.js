@@ -660,7 +660,12 @@ export class Game {
     // doors
     for (const d of lv.doors) {
       const isDown = id => lv.buttons.some(b => b.id === id && b.pressed);
-      const held = d.needs.some(group => group.every(t => t[0] === '!' ? !isDown(t.slice(1)) : isDown(t)));
+      // alone in the room, a two-plate (AND) door opens with either plate
+      const solo = this.players.length === 1;
+      const held = d.needs.some(group => {
+        const nots = group.filter(t => t[0] === '!'), ons = group.filter(t => t[0] !== '!');
+        return nots.every(t => !isDown(t.slice(1))) && (solo && ons.length > 1 ? ons.some(isDown) : ons.every(isDown));
+      });
       if (d.timer) {
         if (held) d.holdLeft = d.timer;
         else if (d.holdLeft > 0) {

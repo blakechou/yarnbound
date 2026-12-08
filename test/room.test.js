@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Room, MAX_PLAYERS } from '../public/shared/room.js';
 
-function setup(n) {
+function setup(n, cleared = []) {
   const room = new Room('ABCD');
   const inbox = {};
   for (let id = 1; id <= n; id++) {
     inbox[id] = [];
     room.connect(id, m => inbox[id].push(m));
-    room.handle(id, { t: 'join', name: 'p' + id, char: 0 });
+    room.handle(id, { t: 'join', name: 'p' + id, char: 0, cleared: id === 1 ? cleared : [] });
   }
   return { room, inbox };
 }
@@ -56,7 +56,7 @@ test('inputs move players; leaving removes them; host passes on', () => {
 });
 
 test('joining mid-game puts the newcomer into the level', () => {
-  const { room, inbox } = setup(1);
+  const { room, inbox } = setup(1, [0]);
   room.handle(1, { t: 'start', level: 1 });
   inbox[5] = [];
   room.connect(5, m => inbox[5].push(m));
@@ -73,4 +73,22 @@ test('eight players fit, each with their own character', () => {
   assert.deepEqual(chars, [0, 1, 2, 3, 4, 5, 6, 7]);
   room.handle(8, { t: 'char', char: 99 });   // out of range is ignored
   assert.ok(last(inbox[1], 'lobby').players.every(p => p.char >= 0 && p.char < 8));
+});
+
+test('locked levels cannot be started; clearing one unlocks the next for everyone', () => {
+  const { room, inbox } = setup(2);
+  assert.equal(last(inbox[1], 'lobby').unlocked, 1);
+  room.handle(1, { t: 'start', level: 3 });
+  assert.equal(room.inGame, false);
+  // a friend who got further unlocks it for the room
+  inbox[3] = []; room.connect(3, m => inbox[3].push(m));
+  room.handle(3, { t: 'join', name: 'pro', cleared: [0, 1, 2, 'x', -1, 999] });
+  assert.equal(last(inbox[1], 'lobby').unlocked, 4);
+  room.handle(1, { t: 'start', level: 3 });
+  assert.equal(room.levelIndex, 3);
+  // winning marks the level cleared for everyone and tells the clients
+  room.game.phase = 'win'; room.game.phaseTimer = 5;
+  room.tick();
+  assert.equal(last(inbox[2], 'cleared').level, 3);
+  assert.ok(room.clients.get(2).cleared.has(3));
 });

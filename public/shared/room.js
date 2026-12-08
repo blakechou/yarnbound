@@ -3,11 +3,17 @@
 // Each client is { id, send(msg) }; messages are the same JSON objects the client speaks.
 
 import { Game } from './sim.js';
-import { LEVELS } from './levels.js';
+import { LEVELS, CHAPTERS, LEVELS_PER_CHAPTER, unlockedCount } from './levels.js';
 
 export const MAX_PLAYERS = 8;
 export const NUM_CHARS = 8;   // characters in art.js CHARACTERS
 const SNAP_EVERY = 2;   // send a snapshot every 2 ticks (30 Hz); clients interpolate
+
+function cleanCleared(list) {
+  const out = new Set();
+  if (Array.isArray(list)) for (const i of list.slice(0, 200)) if (Number.isInteger(i) && i >= 0 && i < LEVELS.length) out.add(i);
+  return out;
+}
 
 export function cleanName(s) {
   s = String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12);
@@ -35,6 +41,8 @@ export class Room {
       t: 'lobby', code: this.code, host: this.hostId, inGame: this.inGame,
       level: this.levelIndex, finished: this.finished,
       levels: LEVELS.map(l => l.name),
+      chapters: CHAPTERS.map(c => c.name), perChapter: LEVELS_PER_CHAPTER,
+      cleared: [...this.cleared()].sort((a, b) => a - b), unlocked: this.unlocked(),
       players: this.order.map(id => {
         const c = this.clients.get(id);
         return { id, name: c.name, char: c.char, ping: c.ping || 0 };
@@ -43,6 +51,14 @@ export class Room {
   }
 
   sendLobby() { this.broadcast(this.lobbyState()); }
+
+  // Progress: a level is open once the one before it is cleared by anyone in the room.
+  cleared() {
+    const all = new Set();
+    for (const c of this.clients.values()) if (c.joined) for (const i of c.cleared) all.add(i);
+    return all;
+  }
+  unlocked() { return unlockedCount(this.cleared()); }
 
   freeChar(pref) {
     const taken = new Set([...this.clients.values()].filter(c => c.joined).map(c => c.char));
@@ -53,7 +69,7 @@ export class Room {
 
   // A transport connected: nothing happens until it sends {t:'join'}.
   connect(id, send) {
-    this.clients.set(id, { id, send, name: '', char: 0, input: {}, ping: 0, joined: false });
+    this.clients.set(id, { id, send, name: '', char: 0, input: {}, ping: 0, joined: false, cleared: new Set() });
   }
 
   disconnect(id) {
@@ -71,6 +87,7 @@ export class Room {
   startLevel(index) {
     this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
     this.finished = false;
+    this.wonMarked = false;
     this.game = new Game(LEVELS[this.levelIndex], this.levelIndex);
     for (const id of this.order) {
       const c = this.clients.get(id);
@@ -83,7 +100,7 @@ export class Room {
   sendLevel(c) {
     if (!this.game) return;
     c.send({
-      t: 'level', index: this.levelIndex, total: LEVELS.length, def: LEVELS[this.levelIndex],
+      t: 'level', index: this.levelIndex, total: LEVELS.length, def: { ...LEVELS[this.levelIndex], routes: undefined },
       players: this.order.map(id => ({ id, name: this.clients.get(id).name, char: this.clients.get(id).char })),
     });
   }
@@ -97,6 +114,7 @@ export class Room {
         if (this.order.length >= MAX_PLAYERS) { client.send({ t: 'error', msg: `房間已滿（最多 ${MAX_PLAYERS} 人）`, fatal: true }); return; }
         client.name = cleanName(m.name);
         client.char = this.freeChar(Number(m.char));
+        client.cleared = cleanCleared(m.cleared);
         client.joined = true;
         this.order.push(id);
         if (!this.hostId) this.hostId = id;
@@ -114,9 +132,13 @@ export class Room {
         this.sendLobby();
         break;
       }
-      case 'start':
-        if (this.hostId === id) this.startLevel(Number.isInteger(m.level) ? m.level : 0);
+      case 'start': {
+        if (this.hostId !== id) return;
+        const want = Number.isInteger(m.level) ? m.level : 0;
+        if (want < 0 || want >= this.unlocked()) return;   // still locked
+        this.startLevel(want);
         break;
+      }
       case 'restart':
         if (this.hostId === id && this.game) this.startLevel(this.levelIndex);
         break;
@@ -147,6 +169,11 @@ export class Room {
     g.step();
     if (g.events.length) {
       this.broadcast({ t: 'events', list: g.events.splice(0) });
+    }
+    if (g.phase === 'win' && !this.wonMarked) {
+      this.wonMarked = true;
+      for (const c of this.clients.values()) if (c.joined) c.cleared.add(this.levelIndex);
+      this.broadcast({ t: 'cleared', level: this.levelIndex });
     }
     if (g.phase === 'win' && g.phaseTimer <= 0) {
       if (this.levelIndex + 1 < LEVELS.length) this.startLevel(this.levelIndex + 1);

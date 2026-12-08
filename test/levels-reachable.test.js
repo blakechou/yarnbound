@@ -5,11 +5,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, TILE } from '../public/shared/sim.js';
-import { LEVELS } from '../public/shared/levels.js';
+import { LEVELS, CHAPTERS, unlockedCount } from '../public/shared/levels.js';
 
 function fresh(li) {
   const g = new Game(LEVELS[li], li); const p = g.addPlayer(1, 'bot', 0);
   g.lv.scissors = []; g.lv.needles = []; g.lv.rise = null; g.dyeY = null;
+  // section-built levels: gates are checked by the co-op guards below, so walk through them here
+  if (LEVELS[li].routes) for (const d of g.lv.doors) { d.latched = true; d.latch = true; d.open = 1; }
   return { g, p };
 }
 function hookAt(g, tx, ty) { return g.lv.hooks.find(h => h.x === tx * TILE && h.y === ty * TILE); }
@@ -58,7 +60,9 @@ function walkTo(li, from, goal, dir) {
 const onHook = (tx, ty) => (g, p) => p.anchor && p.anchor.hook && p.anchor.hook.x === tx * TILE && p.anchor.hook.y === ty * TILE;
 const onGroundIn = (x0, x1, yTop) => (g, p) => p.vy >= 0 && g.standingOn(p) && p.x + 11 >= x0 * TILE && p.x + 11 < (x1 + 1) * TILE && Math.abs(p.y + 26 - yTop * TILE) < 3;
 
-const L = n => n - 1;   // level number -> index
+// the original seven levels by their old number -> index in the chaptered list
+const OLD = ['第一個結', '碎紙小徑', '一起踩', '剪刀工坊', '起風了', '染缸高塔', '風暴之塔'];
+const L = n => LEVELS.findIndex(l => l.name === OLD[n - 1]);
 const chain = (li, steps) => steps.map(([from, to, dir, x0, x1]) =>
   [li, `L${li + 1} [${from}] -> ${x0}..${x1} top ${to}`, () => groundTo(li, from, onGroundIn(x0, x1, to), dir)]);
 const hookLine = (li, xs, y, dir) => xs.slice(0, -1).map((x, i) =>
@@ -181,6 +185,46 @@ function trySeqLift(li) {
   return false;
 }
 for (const [, name, fn] of checks) test(name, () => assert.ok(fn(), `${name} is not reachable`));
+
+// section-built levels list their own moves (parts.js)
+function runRoute(li, r) {
+  const [type, from, to, arg] = r;
+  const land = () => onGroundIn(to[0], to[1], to[2]);
+  switch (type) {
+    case 'jump': return groundTo(li, from, land(), arg);
+    case 'walk': return walkTo(li, from, land(), arg);
+    case 'toHook': return groundTo(li, from, onHook(...to), arg);
+    case 'hook': return hookTo(li, from, onHook(...to), arg);
+    case 'hookLand': return hookTo(li, from, land(), arg);
+    case 'climb': return wallClimb(li, from, land(), arg);
+    case 'ride': return trySeq(li, (g, p) => standAt(g, p, ...from), f => (f < arg ? {} : { r: true }), land(), arg + 300);
+    case 'mover':   // step on, ride, then run off the far end with a hop
+      for (const early of [0, 20, 40]) for (let jf = 0; jf <= 30; jf += 3)
+        if (trySeq(li, (g, p) => standAt(g, p, ...from), f => {
+          const go = f < 12 || f >= arg - early, t = f - (arg - early);
+          return { r: go, j: t >= jf && t < jf + 10 };
+        }, land(), arg + 300)) return true;
+      return false;
+  }
+  throw new Error('unknown route ' + type);
+}
+LEVELS.forEach((def, li) => {
+  if (!def.routes) return;
+  def.routes.forEach((r, ri) => {
+    const name = `${li + 1} ${def.name} #${ri} ${r[0]} ${JSON.stringify(r[1])} -> ${JSON.stringify(r[2])}`;
+    test(name, () => assert.ok(runRoute(li, r), `${name} is not reachable`));
+  });
+});
+
+test('three chapters of eight levels, unlocked one after another', () => {
+  assert.equal(CHAPTERS.length, 3);
+  for (const c of CHAPTERS) assert.equal(c.levels.length, 8);
+  assert.equal(LEVELS.length, 24);
+  assert.equal(new Set(LEVELS.map(l => l.name)).size, 24);
+  assert.equal(unlockedCount(new Set()), 1);
+  assert.equal(unlockedCount(new Set([0, 1, 2])), 4);
+  assert.equal(unlockedCount(new Set([0, 2, 3])), 2);
+});
 
 // two players on one strand of yarn (120 px) must be able to hold every AND pair of plates
 test('every AND gate can be held by two players', () => {

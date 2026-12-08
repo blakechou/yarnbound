@@ -27,6 +27,8 @@
 //   spring: ≈ 8 tiles up                              -> ledges ≤ 7 tiles above a spring
 //   wall: grab + jump toward it = climb-hop (2 per landing) -> walls ≤ 5 tiles
 
+import { P, compose } from './parts.js';
+
 function builder(w, h) {
   const g = Array.from({ length: h }, () => Array(w).fill('.'));
   const api = {
@@ -168,7 +170,7 @@ function level3() {
   b.rect(176, 7, 183, 10, 'G');
   return {
     name: '一起踩', theme: 'rooftop',
-    hint: '按鈕和門用數字和顏色配對。有點點的按鈕要好幾個人一起踩，有時鐘的門只開幾秒，電梯要全隊站上去才會升。這關需要 2 人以上。',
+    hint: '按鈕和門用數字和顏色配對。有點點的按鈕要好幾個人一起踩，有時鐘的門只開幾秒，電梯要全隊站上去才會升。',
     doors: { A: 'a', B: 'b', F: 'c+d', D: 'e', E: 'f', H: 'i|j', I: '!i' },
     latch: ['B', 'F', 'D'],
     weights: { b: 2, e: 4 },
@@ -438,4 +440,108 @@ function level7() {
   };
 }
 
-export const LEVELS = [level1(), level2(), level3(), level4(), level5(), level6(), level7()];
+// ---------------------------------------------------------------------------
+// Levels built from sections (parts.js). Each section lists the moves its route needs;
+// the route test plays every one of them.
+
+const NEEDLES = { period: 2.0, out: 0.45, wave: -0.08 };
+
+const NEW = {
+  walk: compose({ name: '毛球散步', theme: 'garden',
+    hint: '跳過小坑、走過紙橋（別停下來）、抓住掛勾盪過去。彈簧可以把人彈上高牆。',
+    parts: [P.start(), P.flat(2), P.stairs(2), P.pits([2, 3]), P.cp(), P.paper(6), P.stones([1, -1]), P.cp(),
+      P.hooks(2), P.spring(5), P.cp(), P.drop(4), P.pits([3, 3, 2], [0, 2, -2]), P.drop(3), P.goal()] }),
+  buttons: compose({ name: '按鈕練習', theme: 'yarnroom',
+    hint: '同色同號的按鈕開對應的門。有點點的要好幾個人一起踩；有叉的門，踩下按鈕反而會關。',
+    parts: [P.start(), P.timed(2.5), P.cp(), P.weight(2), P.pits([2, 3]), P.cp(), P.swap(), P.ferry(8), P.cp(),
+      P.climb(4), P.drop(4), P.both(), P.cp(), P.needles(10), P.goal()], needles: NEEDLES }),
+  hills: compose({ name: '線團山丘', theme: 'garden',
+    hint: '一路往上又往下。掛勾一個比一個高，紙橋踩了就會破。',
+    parts: [P.start(), P.stairs(3), P.hooks(3, 2), P.cp(), P.drop(5), P.paper(8), P.climb(4), P.cp(), P.drop(6),
+      P.spring(7), P.cp(), P.hooks(3), P.drop(5), P.stones([1, -1, 1]), P.cp(), P.pits([3, 3, 3], [-2, 0, 2]), P.goal()] }),
+  storeroom: compose({ name: '針線倉庫', theme: 'rooftop',
+    hint: '地上的針一波一波彈出來，看準空檔再走。往回跑的輸送帶要用力衝。',
+    parts: [P.start(), P.needles(10), P.belt(12, -1, false), P.cp(), P.lift(6), P.needles(8), P.timed(2), P.cp(),
+      P.paper(7), P.hooks(3), P.cp(), P.drop(4), P.belt(14, 1, false), P.pits([3, 3]), P.goal()], needles: NEEDLES }),
+  cleanup: compose({ name: '大掃除', theme: 'yarnroom',
+    hint: '第一章的總複習：按鈕、紙橋、電梯、掛勾全都來。',
+    parts: [P.start(), P.stairs(2), P.hooks(3), P.cp(), P.weight(3), P.swap(), P.cp(), P.paper(8), P.climb(4),
+      P.needles(8), P.cp(), P.drop(6), P.ferry(10), P.both(), P.cp(), P.spring(6), P.hooks(4), P.cp(), P.drop(6),
+      P.lift(7), P.cp(), P.drop(5), P.stones([1, -1, 1, -1]), P.goal()], needles: NEEDLES }),
+
+  gears: compose({ name: '齒輪輸送帶', theme: 'workshop',
+    hint: '輸送帶上有剪刀來回巡邏，剪刀張開時才衝過去。',
+    parts: [P.start(), P.belt(14, 1), P.cp(), P.scissors(3), P.pits([2, 3]), P.cp(), P.belt(12, -1), P.climb(4),
+      P.needles(10), P.cp(), P.ferry(9), P.timed(2), P.cp(), P.belt(16, 1), P.hooks(3), P.drop(4), P.goal()], needles: NEEDLES }),
+  windmill: compose({ name: '風車花園', theme: 'garden',
+    hint: '逆風時抓地等一等；上升氣流把人吹上高台；順風可以跳很遠。',
+    parts: [P.start(), P.headwind(3), P.cp(), P.updraft(10), P.hooks(3), P.cp(), P.drop(6), P.tailwind(), P.paper(6),
+      P.cp(), P.updraft(8), P.drop(6), P.headwind(2), P.cp(), P.tailwind(), P.stones([1, -1]), P.goal()] }),
+  maze: compose({ name: '剪刀迷宮', theme: 'workshop',
+    hint: '一整排剪刀依序開合，跟著節奏一個接一個過去。',
+    parts: [P.start(), P.scissors(2), P.weight(2), P.cp(), P.scissors(4, 0.15), P.both(), P.cp(), P.belt(14, 1),
+      P.spring(6), P.cp(), P.needles(12), P.scissors(3), P.cp(), P.drop(4), P.swap(), P.belt(12, -1), P.cp(),
+      P.hooks(4), P.goal()], needles: NEEDLES }),
+  laundry: compose({ name: '晾衣場', theme: 'rooftop',
+    hint: '晾衣繩上一路都是掛勾。抓住、盪過去，別讓隊友掉下去。',
+    parts: [P.start(), P.hooks(4), P.cp(), P.hooks(3, 2), P.cp(), P.paper(8), P.hooks(4), P.cp(), P.drop(4),
+      P.ferry(10), P.hooks(3, 2), P.cp(), P.needles(10), P.climb(4), P.hooks(4), P.cp(), P.drop(6), P.tailwind(),
+      P.goal()], needles: NEEDLES }),
+  gate: compose({ name: '工坊大門', theme: 'workshop',
+    hint: '第二章的最後一關：剪刀、輸送帶、按鈕和電梯一起考驗默契。',
+    parts: [P.start(), P.timed(2), P.scissors(3), P.cp(), P.weight(3), P.belt(14, 1), P.cp(), P.both(), P.lift(6),
+      P.cp(), P.needles(10), P.swap(), P.cp(), P.hooks(4), P.spring(5), P.cp(), P.drop(6), P.scissors(4),
+      P.belt(14, -1), P.cp(), P.drop(4), P.weight(4), P.goal()], needles: NEEDLES }),
+
+  night: compose({ name: '夜裡的屋頂', theme: 'rooftop',
+    hint: '屋頂又高又滑，掛勾一路往上。小心巡邏的剪刀。',
+    parts: [P.start(), P.pits([3, 3, 3], [-2, 0, 2]), P.cp(), P.hooks(4, 2), P.cp(), P.needles(12), P.paper(10),
+      P.cp(), P.drop(6), P.swap(), P.ferry(12), P.cp(), P.climb(4), P.belt(14, -1), P.hooks(4), P.cp(),
+      P.stones([1, -1, 1, -1]), P.spring(7), P.cp(), P.drop(8), P.scissors(4), P.goal()], needles: NEEDLES }),
+  thunder: compose({ name: '雷雨陣陣', theme: 'storm',
+    hint: '風一陣一陣的：逆風抓地，順風飛遠，上升氣流直上高台。',
+    parts: [P.start(), P.headwind(3), P.cp(), P.tailwind(), P.hooks(3, 2), P.cp(), P.updraft(9), P.hooks(3), P.cp(),
+      P.drop(8), P.paper(8), P.headwind(3), P.cp(), P.tailwind(), P.climb(4), P.cp(), P.drop(8), P.needles(10),
+      P.goal()], needles: NEEDLES }),
+  bridges: compose({ name: '斷線橋', theme: 'garden',
+    hint: '到處都是紙橋，一停下來就會破。全隊一起往前衝！',
+    parts: [P.start(), P.paper(8), P.stones([1, -1, 1]), P.cp(), P.paper(10), P.hooks(4), P.cp(), P.ferry(10),
+      P.paper(8), P.both(), P.cp(), P.climb(4), P.paper(12), P.cp(), P.hooks(3, 2), P.drop(6), P.paper(10),
+      P.goal()] }),
+  eye: compose({ name: '暴風眼', theme: 'storm',
+    hint: '在暴風裡上上下下，所有人一起踩按鈕才能過最後的門。',
+    parts: [P.start(), P.updraft(10), P.tailwind(), P.cp(), P.hooks(4), P.drop(6), P.headwind(3), P.cp(),
+      P.updraft(8), P.paper(8), P.cp(), P.drop(10), P.tailwind(), P.weight(4), P.cp(), P.lift(7), P.hooks(3), P.cp(),
+      P.drop(8), P.headwind(2), P.goal()] }),
+  pins: compose({ name: '千針路', theme: 'dyeworks',
+    hint: '針一波接一波，像海浪一樣。抓準節奏，跟在浪後面走。',
+    parts: [P.start(), P.needles(14), P.cp(), P.belt(14, -1, false), P.needles(10), P.cp(), P.scissors(3), P.climb(4),
+      P.needles(12), P.cp(), P.hooks(4), P.timed(1.8), P.cp(), P.drop(4), P.needles(16), P.swap(), P.cp(),
+      P.spring(7), P.needles(10), P.goal()], needles: { period: 1.8, out: 0.5, wave: -0.1 } }),
+  spool: compose({ name: '最後的線軸', theme: 'dyeworks',
+    hint: '機關一個接一個，誰踩按鈕、誰先過，要先講好。',
+    parts: [P.start(), P.both(), P.scissors(3), P.cp(), P.belt(16, 1), P.spring(7), P.cp(), P.hooks(4, 2), P.cp(),
+      P.drop(8), P.paper(10), P.swap(), P.cp(), P.ferry(12), P.needles(12), P.cp(), P.weight(4), P.updraft(8),
+      P.cp(), P.drop(10), P.scissors(4), P.goal()], needles: NEEDLES }),
+  finale: compose({ name: '打個大結', theme: 'storm',
+    hint: '最後一關！所有學過的機關都在這裡。綁緊彼此，一起到終點。',
+    parts: [P.start(), P.timed(1.8), P.pits([3, 3, 3], [-2, -2, 0]), P.cp(), P.hooks(4), P.paper(10), P.cp(), P.both(),
+      P.belt(14, -1), P.cp(), P.updraft(9), P.hooks(3), P.cp(), P.drop(10), P.swap(), P.scissors(4), P.cp(),
+      P.tailwind(), P.climb(4), P.needles(12), P.cp(), P.drop(7), P.ferry(12), P.weight(4), P.cp(), P.lift(7),
+      P.stones([1, -1, 1, -1]), P.cp(), P.drop(7), P.headwind(3), P.goal()], needles: NEEDLES }),
+};
+
+export const CHAPTERS = [
+  { name: '第一章　毛線房間', levels: [level1(), NEW.walk, level2(), NEW.buttons, level3(), NEW.hills, NEW.storeroom, NEW.cleanup] },
+  { name: '第二章　工坊與花園', levels: [level4(), NEW.gears, level5(), NEW.windmill, NEW.maze, level6(), NEW.laundry, NEW.gate] },
+  { name: '第三章　風暴之上', levels: [level7(), NEW.night, NEW.thunder, NEW.bridges, NEW.eye, NEW.pins, NEW.spool, NEW.finale] },
+];
+export const LEVELS = CHAPTERS.flatMap((c, ci) => c.levels.map((l, i) => ({ ...l, chapter: ci, inChapter: i })));
+export const LEVELS_PER_CHAPTER = 8;
+
+// Level i is open once level i-1 is cleared.
+export function unlockedCount(cleared) {
+  let n = 1;
+  while (n < LEVELS.length && cleared.has(n - 1)) n++;
+  return n;
+}
