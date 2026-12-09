@@ -132,3 +132,14 @@ body.in-game.touch .emote-btn { right: calc(max(10px, env(safe-area-inset-right)
   body.in-game.touch .mute-btn:not(.emote-btn) { right: calc(max(10px, env(safe-area-inset-right)) + 162px); }
   #emote-palette { top: 104px; grid-template-columns: repeat(4, 50px); }
 }
+
+/* ---- keys in the HUD ---- */
+#hud-keys { display: inline-flex; gap: 4px; align-items: center; }
+#hud-keys.hidden { display: none; }
+#hud-keys .key { position: relative; display: inline-flex; align-items: center; gap: 2px; font-weight: 800; font-size: 15px; line-height: 1; }
+#hud-keys .key.none { filter: grayscale(1) brightness(0.6); opacity: 0.45; }
+#hud-keys .key.got { animation: keypop 0.35s ease-out; }
+#hud-keys .key small { font-size: 11px; max-width: 4.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hud-keys .key.used { opacity: 0.75; }
+#hud-keys .key i { position: absolute; right: -4px; bottom: -4px; font-style: normal; font-size: 11px; color: #7fe08a; text-shadow: 0 0 2px #000; }
+@keyframes keypop { 0% { transform: scale(1.8); } 100% { transform: scale(1); } }

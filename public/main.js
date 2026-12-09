@@ -9,6 +9,8 @@ const $ = id => document.getElementById(id);
 const canvas = $('game');
 const ctx = canvas.getContext('2d');
 
+function escapeHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+
 // Calls into art/audio must never take the game down.
 function safe(fn, ...args) {
   try { return fn && fn(...args); } catch (e) { if (!safe.warned) { console.warn(e); safe.warned = true; } }
@@ -875,6 +877,18 @@ function frame(now) {
   if (s.phase !== S.lastPhase) S.lastPhase = s.phase;
 
   $('hud-deaths').textContent = `失誤 ${s.deaths}`;
+  // keys: an empty slot until someone picks one up; ✓ once it opened its lock
+  const held = s.keyHeld || [];
+  const keyHtml = held.map(h => {
+    if (h === -1) return '<b class="key used" title="已用來開門">🔑<i>✓</i></b>';
+    if (h) {
+      const who = (S.level.players[h] || {}).name || '';
+      return `<b class="key got" title="${escapeHtml(who)} 拿著">🔑<small>${escapeHtml(who)}</small></b>`;
+    }
+    return '<b class="key none" title="還沒拿到">🔑</b>';
+  }).join('');
+  if ($('hud-keys').dataset.k !== keyHtml) { $('hud-keys').innerHTML = keyHtml; $('hud-keys').dataset.k = keyHtml; }
+  $('hud-keys').classList.toggle('hidden', !held.length);
   $('hud-players').textContent = `${st.players.length} 人　${S.rtt} ms`;
 }
 requestAnimationFrame(frame);

@@ -165,6 +165,7 @@ export function parseLevel(def) {
       fx: wz.fx || 0, fy: wz.fy || 0, period: wz.period || 0, onFrac: wz.on || 0.5, offset: wz.offset || 0,
       active: true, on: 1, warn: 0 });
   }
+  lv.keys.sort((a, b) => a.x - b.x);   // left to right, the order you find them
   const cd = def.clouds || {};
   for (const c of lv.clouds) {
     c.period = cd.period || CLOUD_PERIOD; c.onFrac = cd.on || CLOUD_ON;
@@ -1001,6 +1002,7 @@ export class Game {
       needles: lv.needles.map(n => r2(n.out)),
       dye: this.dyeY === null ? null : r1(this.dyeY),
       keys: lv.keys.map(k => (k.holder || k.used ? 0 : [r1(k.x), r1(k.y)])),
+      keyHeld: lv.keys.map(k => (k.used ? -1 : k.holder || 0)),   // -1 used, else who carries it
       clouds: lv.clouds.map(c => (c.warn ? -1 : 1) * r2(c.solid)),
       winds: lv.winds.map(wz => wz.period ? [r2(wz.on), wz.warn] : 1),
     };

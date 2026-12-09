@@ -407,6 +407,17 @@ export const P = {
       k.x += 14;
     };
   },
+  // a locked door across the path (needs a key found earlier)
+  lock() {
+    return k => {
+      const x = k.x;
+      k.ground(x, x + 6, k.F);
+      k.b.rect(x + 3, k.F - 6, x + 3, k.F - 1, '&'); k.b.rect(x + 3, 0, x + 3, k.F - 7);
+      k.locks++;
+      k.route(['walk', [x, k.F], [x + 5, x + 6, k.F], 1]);
+      k.x += 7;
+    };
+  },
   // the goal, behind a locked door
   goal() {
     return k => {

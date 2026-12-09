@@ -270,3 +270,13 @@ test('every level has a key lying on solid ground and a locked door before the g
     assert.ok(locks.some(d => d.x < goal.x && d.y + d.h >= goal.y + goal.h - 1), `${def.name}: the lock does not guard the goal`);
   });
 });
+
+test('keys come before the locks they open (left to right), at most two per level', () => {
+  LEVELS.forEach((def, li) => {
+    const g = new Game(def, li);
+    const locks = g.lv.doors.filter(d => d.lock).sort((a, b) => a.x - b.x);
+    assert.ok(g.lv.keys.length <= 2, `${def.name}: too many keys`);
+    locks.forEach((d, i) => assert.ok(g.lv.keys.filter(k => k.x < d.x).length >= i + 1, `${def.name}: lock ${i + 1} has no key before it`));
+  });
+  assert.ok(LEVELS.filter(l => l.keys && l.keys.length === 2).length >= 8, 'several levels use two keys');
+});
