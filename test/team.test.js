@@ -71,7 +71,29 @@ export function balloonPress(def, t) {
   }
   return false;
 }
-const RUN = { rappel, cage, balloonPress };
+// A grabs the edge; B runs off, swings back in under the ledge to the key, then moves out
+// from under the ledge, climbs the yarn and jumps up onto the edge.
+export function swing(def, t) {
+  const [ex, F] = t.edge;
+  for (const run of [20, 14, 26]) {
+    const { g, a, b } = pair(def);
+    stand(a, ex, F); stand(b, ex - 1, F);
+    play(g, 5, { 1: () => ({ g: true }), 2: () => ({}) });
+    const rel = () => [(b.x + 11) / TILE - ex, (b.y + 13) / TILE - F];
+    const got = play(g, 300, { 1: () => ({ g: true }), 2: f => {
+      const [, by] = rel();
+      return f < run ? { r: true } : { l: by > 0.5, r: by <= 0.5 && f < run + 40 };
+    } }, () => b.keys > 0);
+    if (!got || b.dead) continue;
+    const up = play(g, 400, { 1: () => ({ g: true }), 2: f => {
+      const [bx, by] = rel();
+      return { u: bx > 0.9, r: bx < 1.3 || by < 0.2, j: by < 0.2 && f % 20 < 10 };
+    } }, () => !b.dead && b.keys > 0 && b.onGround && b.y + 26 <= F * TILE + 1);
+    if (up && !a.dead && !b.dead) return true;
+  }
+  return false;
+}
+const RUN = { rappel, cage, balloonPress, swing };
 
 test('the test level: rappel and cage work for two', () => {
   const def = compose({ name: 'team', theme: 'yarnroom', parts: [P.start(), P.rappelKey(), P.cageKey(), P.lock(), P.goal()] });
@@ -80,7 +102,7 @@ test('the test level: rappel and cage work for two', () => {
 
 test('the test level: wall button, balloon button, chimney, tower, zigzag, balloon ledge', () => {
   const def = compose({ name: 'team2', theme: 'storm', height: 40, parts: [P.start(), P.wallButton(), P.balloonButton(),
-    P.chimney(10), P.tower(4), P.zigzagDown(3), P.balloonUp(9), P.key(), P.goal()] });
+    P.chimney(10), P.tower(4), P.zigzagDown(3), P.balloonUp(9), P.swingKey(2), P.swingKey(3), P.goal()] });
   for (const t of def.team) assert.ok(RUN[t.type](def, t), t.type);
 });
 
@@ -103,3 +125,18 @@ test('two players cannot jump down for the rappel key and climb out alone', () =
 LEVELS.forEach((def, li) => (def.team || []).forEach((t, i) => {
   test(`${li + 1} ${def.name}: team ${t.type} #${i}`, () => assert.ok(RUN[t.type](def, t)));
 }));
+
+test('the swing key needs someone holding the edge', () => {
+  const def = compose({ name: 'team', theme: 'yarnroom', parts: [P.start(), P.swingKey(3), P.goal()] });
+  const t = def.team[0];
+  let escaped = false;
+  for (const run of [10, 20, 30]) for (const jf of [-1, 0, 6]) {
+    const { g, a, b } = pair(def);
+    stand(a, t.edge[0] - 1, t.edge[1]); stand(b, t.edge[0], t.edge[1]);
+    // nobody grabs: A follows B, B goes for the key and tries every way back
+    play(g, 300, { 1: f => ({ r: f < run + 10, j: f > run }), 2: f => ({ r: f < run, l: f >= run, j: f === jf, u: true }) });
+    if (b.keys > 0 && !b.dead && !a.dead) escaped = true;
+  }
+  assert.equal(escaped, false);
+  assert.ok(RUN.swing(def, t));
+});

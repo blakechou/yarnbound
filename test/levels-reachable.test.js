@@ -299,8 +299,9 @@ test('every level has a key lying on solid ground and a locked door before the g
     assert.ok(g.lv.keys.length >= 1, `${def.name}: no key`);
     assert.ok(locks.length >= 1, `${def.name}: no lock`);
     for (const k of g.lv.keys) {
-      const below = g.tileAt(k.x / TILE, k.y / TILE + 1);
-      assert.ok(below === 1 || below === 2, `${def.name}: key at ${k.x / TILE},${k.y / TILE} floats`);
+      const kx = k.x / TILE, ky = k.y / TILE, below = g.tileAt(kx, ky + 1);
+      // on the floor, or hanging against a shaft wall (lowered on the yarn, or cling to the wall)
+      assert.ok(below === 1 || below === 2 || g.tileAt(kx - 1, ky) === 1, `${def.name}: key at ${kx},${ky} floats`);
     }
     const goal = g.lv.goal;
     assert.ok(locks.some(d => d.x < goal.x && d.y + d.h >= goal.y + goal.h - 1), `${def.name}: the lock does not guard the goal`);
@@ -315,4 +316,31 @@ test('keys come before the locks they open (left to right), at most two per leve
     locks.forEach((d, i) => assert.ok(g.lv.keys.filter(k => k.x < d.x).length >= i + 1, `${def.name}: lock ${i + 1} has no key before it`));
   });
   assert.ok(LEVELS.filter(l => l.keys && l.keys.length === 2).length >= 8, 'several levels use two keys');
+});
+
+// keys hung in a shaft: alone, drop in past the key, cling to the wall and climb back out
+test('shaft keys can be fetched alone by clinging to the wall', () => {
+  let n = 0;
+  LEVELS.forEach((def, li) => {
+    if (def.routes) return;
+    const { g } = fresh(li);
+    for (const k of g.lv.keys) {
+      const kx = k.x / TILE, ky = k.y / TILE;
+      if (g.tileAt(kx, ky + 1) !== 0) continue;
+      n++;
+      const sx = kx - 1, fy = ky - 2;
+      let ok = false;
+      for (const wait of [0, 20, 40]) for (const h1 of [14, 20, 26]) for (const gap of [10, 16, 24]) {
+        if (ok) break;
+        let t0 = -1;
+        ok = trySeq(li, (g, p) => standAt(g, p, sx - 1, fy), (f, g, p) => {
+          if (!p.keys) return (p.x + 11) / TILE < sx + 1.2 ? { r: true } : f > wait ? { l: true } : {};
+          if (t0 < 0) t0 = f;
+          return { l: true, g: true, u: true, j: (f - t0) % (h1 + gap) < h1 * 0.5 };
+        }, (g, p) => p.keys > 0 && g.standingOn(p) && p.y + 26 <= fy * TILE + 2, 600);
+      }
+      assert.ok(ok, `${def.name}: shaft key at ${kx},${ky}`);
+    }
+  });
+  assert.ok(n >= 4);
 });

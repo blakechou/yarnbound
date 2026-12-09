@@ -528,13 +528,37 @@ export const P = {
       k.b.rect(x + 4, F + 1, x + 4, k.H - 3, '|'); k.b.rect(x + 8, F + 1, x + 8, k.H - 3, '|');
       k.b.set(x + 5, F + depth, '*'); k.keyAt(x + 5, F + depth);
       k.b.rect(x + 5, F + depth + 1, x + 6, F + depth + 1, ':');
-      k.b.set(x + 7, F + 1, ':');
+      k.b.set(x + 7, F + depth - 1, ':');
       k.route(['jump', [x + 3, F], [x + 5, x + 6, F + depth + 1], 1]);
-      k.route(['jump', [x + 5, F + depth + 1], [x + 7, x + 7, F + 1], 1]);
-      k.route(['jump', [x + 7, F + 1], [x + 8, x + 13, F], 1]);
+      k.route(['jump', [x + 5, F + depth + 1], [x + 7, x + 7, F + depth - 1], 1]);
+      k.route(['jump', [x + 7, F + depth - 1], [x + 8, x + 13, F], 1]);
       k.route(['jump', [x + 3, F], [x + 8, x + 13, F], 1]);
       k.team.push({ type: 'rappel', edge: [x + 4, F], key: [x + 5, F + depth], far: [x + 8, x + 13, F] });
       k.x += 14;
+    };
+  },
+  // a key in a cave under the ledge you stand on, over a deep spike pit: one holds the edge,
+  // the other jumps off and swings back in under the ledge on the yarn to reach it, then
+  // climbs the yarn back up. Alone, little ledges lead in and back out.
+  swingKey(reach = 2) {
+    return k => {
+      const x = k.x, F = k.F, kx = x + 4 - reach;
+      k.ground(x - 1, x - 1, F);
+      k.b.rect(x - 1, F + 1, x - 1, k.H - 3, '|');          // the cave's back wall: can't climb it
+      k.b.rect(x, F, x + 4, F);                              // a thin ledge with the cave under it
+      k.pit(x, x + 7);
+      k.ground(x + 8, x + 14, F);
+      k.b.rect(x + 8, F + 1, x + 8, k.H - 3, '|');
+      k.b.set(kx, F + 2, '*'); k.keyAt(kx, F + 2);
+      k.b.rect(kx - 1, F + 3, x + 3, F + 3, ':');
+      k.b.rect(x + 5, F + 2, x + 7, F + 2, ':');
+      k.route(['walk', [x + 4, F], [x + 5, x + 7, F + 2], 1]);
+      k.route(['walk', [x + 5, F + 2], [kx - 1, x + 3, F + 3], -1]);
+      k.route(['jump', [x + 3, F + 3], [x + 5, x + 7, F + 2], 1]);
+      k.route(['jump', [x + 6, F + 2], [x + 8, x + 14, F], 1]);
+      k.route(['jump', [x + 3, F], [x + 8, x + 14, F], 1]);
+      k.team.push({ type: 'swing', edge: [x + 4, F], key: [kx, F + 2], far: [x + 8, x + 14, F] });
+      k.x += 15;
     };
   },
   // a key in a little cage in a block: the cage door is open only while someone stands on the
