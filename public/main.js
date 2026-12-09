@@ -373,7 +373,9 @@ function onGameEvent(e) {
     case 'taut': safe(audio.sfx, 'taut', { volume: 0.5 }); break;
     case 'climb': safe(audio.sfx, 'climb', near); break;
     case 'spring': safe(audio.sfx, 'spring'); safe(art.spawnEffect, 'spark', e.x, e.y + 13); break;
-    case 'button': safe(audio.sfx, 'button'); break;
+    case 'button': safe(audio.sfx, 'press'); break;
+    case 'balloon': safe(audio.sfx, 'balloon', near); if (me) toast('拿到氣球！往上飄～按「下」戳破'); break;
+    case 'pop': safe(audio.sfx, 'pop', near); safe(art.spawnEffect, 'poof', e.x, e.y); break;
     case 'door': safe(audio.sfx, 'door'); break;
     case 'crumble': { const v = hearing(e); if (v) safe(audio.sfx, 'crumble', v); safe(art.spawnEffect, 'dust', e.x, e.y); break; }
     case 'scissors': { const v = hearing(e); if (v) safe(audio.sfx, 'scissors', v); break; }
@@ -571,7 +573,7 @@ function sampleState(now) {
     const kk = jump ? 1 : k;
     return {
       id: pb[0], x: lerp(pa[1], pb[1], kk), y: lerp(pa[2], pb[2], kk), vx: pb[3], vy: pb[4],
-      facing: pb[5], state: pb[6], hasKey: pb[7] > 0, w: 22, h: 26, char: info.char, name: info.name, isMe: pb[0] === S.myId,
+      facing: pb[5], state: pb[6], hasKey: pb[7] > 0, balloon: pb[8] || 0, w: 22, h: 26, char: info.char, name: info.name, isMe: pb[0] === S.myId,
     };
   });
   return {
@@ -674,12 +676,12 @@ function buildTileCache() {
     if (x < 0 || y < 0 || x >= lv.w || y >= lv.h) return -1;
     const i = y * lv.w + x, v = lv.tiles[i];
     if (v === T_SOLID) return lv.crumbleAt.has(i) ? 'crumble' : lv.slick[i] ? 'slick' : lv.belt[i] ? 'belt' : 'solid';
-    return v === T_ONEWAY ? 'oneway' : v === T_SPIKES ? 'spikes' : null;
+    return v === T_ONEWAY ? 'oneway' : v === T_SPIKES ? (lv.spikeDown.has(i) ? 'spikesDown' : 'spikes') : null;
   };
   for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
     const t = kindAt(x, y);
     if (!t || t === 'crumble' || lv.cloudAt.has(y * lv.w + x) || lv.soloAt.has(y * lv.w + x)) continue;   // drawn live
-    const same = (xx, yy) => kindAt(xx, yy) === t || (t !== 'oneway' && t !== 'spikes' && kindAt(xx, yy) === -1 && yy >= 0 && yy < lv.h);
+    const same = (xx, yy) => kindAt(xx, yy) === t || (t !== 'oneway' && t !== 'spikes' && t !== 'spikesDown' && kindAt(xx, yy) === -1 && yy >= 0 && yy < lv.h);
     const mask = (same(x, y - 1) ? 1 : 0) | (same(x + 1, y) ? 2 : 0) | (same(x, y + 1) ? 4 : 0) | (same(x - 1, y) ? 8 : 0);
     // draw into its own strip and, near an edge, the neighbour (tile art may overhang a little)
     for (const st of strips) {
@@ -818,8 +820,10 @@ function frame(now) {
     const v = s.clouds ? s.clouds[i] : 1;
     safe(art.drawProp, ctx, 'cloud', c.x, c.y, TILE, TILE, { solid: Math.abs(v), warn: v < 0 ? 1 : 0 }, lv.theme, t);
   });
+  lv.balloons.forEach((b, i) => safe(art.drawProp, ctx, 'balloonStand', b.x, b.y, b.w, b.h,
+    { ready: s.balloons ? s.balloons[i] : 1 }, lv.theme, t));
   lv.buttons.forEach((b, i) => safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, {
-    pressed: !!s.buttons[i], id: L.buttonInfo[i].label, ...L.buttonInfo[i],
+    mount: b.mount || 'floor', pressed: !!s.buttons[i], id: L.buttonInfo[i].label, ...L.buttonInfo[i],
     need: (s.needs && s.needs[i]) || b.need || 1, count: (s.counts && s.counts[i]) || 0,
   }, lv.theme, t));
   lv.springs.forEach((sp, i) => safe(art.drawProp, ctx, 'spring', sp.x, sp.y, sp.w, sp.h, { squash: s.springs[i] || 0 }, lv.theme, t));

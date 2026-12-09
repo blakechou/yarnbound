@@ -338,6 +338,18 @@ function paintTile(ctx, type, x, y, mask, theme) {
     ctx.strokeStyle = 'rgba(255,255,255,.48)'; ctx.lineWidth = 1; for (let i = 0; i < 4; i += 1) { ctx.beginPath(); ctx.moveTo(x + i * 8 + 4, y + 7); ctx.lineTo(x + i * 8 + 2, y + 23); ctx.stroke(); }
     return;
   }
+  if (type === 'spikesDown') {
+    ctx.fillStyle = 'rgba(24,23,32,.24)'; ctx.fillRect(x + 2, y, TILE, 5);
+    ctx.fillStyle = p.paper; ctx.strokeStyle = p.edge; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(x, y + 4);
+    for (let i = 0; i < 4; i += 1) {
+      const sx = x + i * 8; ctx.lineTo(sx + 4, y + 18 + (i % 2) * 2); ctx.lineTo(sx + 8, y + 4);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.48)'; ctx.lineWidth = 1;
+    for (let i = 0; i < 4; i += 1) { ctx.beginPath(); ctx.moveTo(x + i * 8 + 2, y + 6); ctx.lineTo(x + i * 8 + 4, y + 16); ctx.stroke(); }
+    return;
+  }
   if (type === 'oneway') {
     ctx.fillStyle = 'rgba(25,22,30,.25)'; roundRect(ctx, x + 2, y + 10, TILE - 1, 11, 3); ctx.fill();
     ctx.fillStyle = p.top; ctx.strokeStyle = p.edge; ctx.lineWidth = 2.3;
@@ -400,7 +412,7 @@ function paintTile(ctx, type, x, y, mask, theme) {
 export function drawTile(ctx, type, x, y, mask, theme, t) {
   try {
     if (!contextOK(ctx)) return;
-    const safeType = ['solid', 'oneway', 'spikes', 'crumble', 'slick', 'belt'].includes(type) ? type : 'solid';
+    const safeType = ['solid', 'oneway', 'spikes', 'spikesDown', 'crumble', 'slick', 'belt'].includes(type) ? type : 'solid';
     const safeTheme = themeOf(theme);
     const safeMask = Math.max(0, Math.min(15, Math.floor(finite(mask)))) | 0;
     const xx = finite(x); const yy = finite(y);
@@ -528,6 +540,32 @@ function drawDownedStars(ctx, cx, cy, t) {
   } catch (_) { /* no-op */ }
 }
 
+function drawSoftBalloon(ctx, cx, cy, radius, color, t, warning = 0, targetX, targetY) {
+  try {
+    const r = Math.max(2, finite(radius, 15)); const time = finite(t); const warn = clamp(warning);
+    const wobble = Math.sin(time * 19) * warn * 3; const flash = warn > 0 && Math.sin(time * 26) > .15 ? .5 : 1;
+    withState(ctx, () => {
+      ctx.translate(finite(cx) + wobble, finite(cy)); ctx.rotate(Math.sin(time * 17) * warn * .12);
+      ctx.globalAlpha = flash;
+      if (Number.isFinite(targetX) && Number.isFinite(targetY)) {
+        ctx.strokeStyle = '#77646d'; ctx.lineWidth = 1.15; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, r * .88); ctx.quadraticCurveTo((targetX - cx) * .35 + Math.sin(time * 3) * 2, r + (targetY - cy) * .5, targetX - cx - wobble, targetY - cy); ctx.stroke();
+      }
+      ctx.shadowColor = 'rgba(42,31,43,.22)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 2;
+      ctx.fillStyle = color; ctx.strokeStyle = '#493b49'; ctx.lineWidth = 1.8; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(0, r);
+      ctx.bezierCurveTo(-r * .9, r * .58, -r * 1.02, -r * .28, -r * .58, -r * .74);
+      ctx.bezierCurveTo(-r * .24, -r * 1.08, r * .35, -r * 1.05, r * .68, -r * .65);
+      ctx.bezierCurveTo(r * 1.04, -r * .2, r * .82, r * .66, 0, r); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.beginPath(); ctx.ellipse(-r * .34, -r * .38, r * .19, r * .34, -.55, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(91,64,80,.24)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, -r * .03, r * .72, -.75, 1.85); ctx.stroke();
+      ctx.fillStyle = mixColor(color, '#6d4d5d', .25); ctx.strokeStyle = '#493b49'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(0, r * .82); ctx.lineTo(-r * .24, r * 1.18); ctx.lineTo(r * .24, r * 1.18); ctx.closePath(); ctx.fill(); ctx.stroke();
+    });
+  } catch (_) { /* Balloon art is deliberately fail-soft. */ }
+}
+
 export function drawPlayer(ctx, p, t) {
   try {
     if (!contextOK(ctx) || !p || typeof p !== 'object') return;
@@ -548,6 +586,12 @@ export function drawPlayer(ctx, p, t) {
     const cx = x + w / 2; const base = y + h;
     withState(ctx, () => {
       const bodyTop = state === 'downed' ? base - 12 : base - 29 + bob;
+      const balloonLife = typeof p.balloon === 'number' ? clamp(p.balloon) : p.balloon ? 1 : 0;
+      if (balloonLife > 0) {
+        const warning = balloonLife < .25 ? 1 - balloonLife / .25 : 0;
+        const balloonX = cx + facing * 7; const balloonY = bodyTop - 34 + Math.sin(time * 2.7 + charIndex) * 1.5;
+        drawSoftBalloon(ctx, balloonX, balloonY, 15, mixColor(character.color, '#fff4dc', .62), time, warning, cx, bodyTop + 4);
+      }
       if (p.isMe) {
         ctx.fillStyle = '#fff4b5'; ctx.strokeStyle = 'rgba(64,48,55,.6)'; ctx.lineWidth = 1;
         const markerY = bodyTop - 9 + Math.sin(time * 5) * 1.5;
@@ -622,7 +666,7 @@ export function drawProp(ctx, kind, x, y, w, h, state, theme, t) {
       if (kind === 'crumble') drawCrumbleState(ctx, xx, yy, ww, hh, clamp(s.shake), !!s.gone, time, p);
       else if (kind === 'checkpoint') drawCheckpoint(ctx, xx, yy, ww, hh, !!s.active, time);
       else if (kind === 'goal') drawGoal(ctx, xx, yy, ww, hh, time);
-      else if (kind === 'button') drawButton(ctx, xx, yy, ww, hh, !!s.pressed, s.label === undefined ? s.id : s.label, s.color, s.need, s.count);
+      else if (kind === 'button') drawButton(ctx, xx, yy, ww, hh, !!s.pressed, s.label === undefined ? s.id : s.label, s.color, s.need, s.count, s.mount);
       else if (kind === 'door') drawDoor(ctx, xx, yy, ww, hh, clamp(s.open), s.label === undefined ? s.id : s.label, s.color, !!s.invert, p, clamp(s.timer));
       else if (kind === 'spring') drawSpring(ctx, xx, yy, ww, hh, clamp(s.squash), time);
       else if (kind === 'platform') drawPlatform(ctx, xx, yy, ww, hh, p, !!s.lift, s.color, !!s.active);
@@ -634,8 +678,27 @@ export function drawProp(ctx, kind, x, y, w, h, state, theme, t) {
       else if (kind === 'key') drawKeyProp(ctx, xx, yy, ww, hh, time);
       else if (kind === 'lock') drawLock(ctx, xx, yy, ww, hh, clamp(s.open), p, time);
       else if (kind === 'cloud') drawCloud(ctx, xx, yy, ww, hh, clamp(s.solid), clamp(s.warn), p, time);
+      else if (kind === 'balloonStand') drawBalloonStand(ctx, xx, yy, ww, hh, clamp(s.ready), p, time);
       else drawPlatform(ctx, xx, yy, ww, Math.min(hh, 12), p);
     });
+  } catch (_) { /* no-op */ }
+}
+
+function drawBalloonStand(ctx, x, y, w, h, ready, p, t) {
+  try {
+    const amount = clamp(ready); const cx = x + w / 2; const floorY = y + h;
+    if (amount > 0) {
+      const eased = amount * amount * (3 - 2 * amount); const r = 3 + 11 * eased;
+      const balloonY = floorY - 14 - eased * (h + 8) + Math.sin(finite(t) * 2.8) * eased * 1.4;
+      drawSoftBalloon(ctx, cx + 2, balloonY, r, mixColor(p.accent, '#fff4e2', .58), t, 0, cx + 1, floorY - 15);
+    }
+    ctx.fillStyle = 'rgba(42,31,42,.22)'; ctx.beginPath(); ctx.ellipse(cx + 1, floorY - 2, Math.min(12, w * .38), 2.6, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = mixColor(p.tile, '#66727a', .42); ctx.strokeStyle = p.edge; ctx.lineWidth = 1.8;
+    roundRect(ctx, cx - 5, floorY - 16, 10, 13, 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = mixColor(p.paper, '#ffffff', .24); roundRect(ctx, cx - 2.8, floorY - 14, 3.5, 8, 1); ctx.fill();
+    ctx.fillStyle = p.top; ctx.strokeStyle = p.edge; ctx.lineWidth = 1.5; roundRect(ctx, cx - 10, floorY - 5, 20, 5, 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#74636b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx + 4, floorY - 13); ctx.quadraticCurveTo(cx + 10, floorY - 18, cx + 8, floorY - 22); ctx.stroke();
+    ctx.fillStyle = amount >= 1 ? '#84c98d' : '#e5b95c'; ctx.strokeStyle = p.edge; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, floorY - 9, 1.8, 0, TAU); ctx.fill(); ctx.stroke();
   } catch (_) { /* no-op */ }
 }
 
@@ -711,11 +774,13 @@ function drawGoal(ctx, x, y, w, h, t) {
   for (let i = 0; i < 3; i += 1) { const a = t * .8 + i * TAU / 3; ctx.beginPath(); ctx.arc(x + w / 2 + Math.cos(a) * w * .34, y + h / 2 + Math.sin(a) * h * .34, 2.4, 0, TAU); ctx.fill(); }
 }
 
-function drawButton(ctx, x, y, w, h, pressed, labelValue, colorValue, needValue, countValue) {
+function drawButton(ctx, x, y, w, h, pressed, labelValue, colorValue, needValue, countValue, mountValue) {
   const need = Math.max(1, Math.floor(finite(needValue, 1))); const count = Math.max(0, Math.min(need, Math.floor(finite(countValue))));
-  const lift = pressed ? Math.min(3, h * .45) : 0;
   const color = colorOf(colorValue, pressed ? '#67bd88' : '#ef7569');
   const label = String(labelValue || '').slice(0, 5);
+  const mount = ['left', 'right', 'ceiling'].includes(mountValue) ? mountValue : 'floor';
+  if (mount !== 'floor') { drawMountedButton(ctx, x, y, w, h, pressed, label, color, need, count, mount); return; }
+  const lift = pressed ? Math.min(3, h * .45) : 0;
   ctx.fillStyle = 'rgba(30,25,35,.25)'; roundRect(ctx, x + 2, y + h - 1, w, 5, 2); ctx.fill();
   ctx.fillStyle = pressed ? mixColor(color, '#ffffff', .22) : color; ctx.strokeStyle = '#342d38'; ctx.lineWidth = need >= 2 ? 2.8 : 2.2; roundRect(ctx, x + 1, y + lift, w - 2, Math.max(4, h - lift), 3); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#fff8e5'; ctx.strokeStyle = 'rgba(38,32,42,.65)'; ctx.lineWidth = 2.2; ctx.font = `900 ${Math.max(6, Math.min(9, h * .75))}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -724,6 +789,40 @@ function drawButton(ctx, x, y, w, h, pressed, labelValue, colorValue, needValue,
     const r = Math.max(1.4, Math.min(2.4, (w - 8) / (need * 2.7))); const gap = (w - 8) / need;
     for (let i = 0; i < need; i += 1) { ctx.fillStyle = i < count ? '#fff1a4' : 'rgba(57,45,52,.42)'; ctx.beginPath(); ctx.arc(x + 4 + gap * (i + .5), y - 3, r, 0, TAU); ctx.fill(); }
     ctx.fillStyle = '#fff6dc'; ctx.strokeStyle = '#342d38'; ctx.lineWidth = 2; ctx.font = '800 7px system-ui,sans-serif'; ctx.textBaseline = 'bottom'; ctx.strokeText(`${count}/${need}`, x + w / 2, y - 5); ctx.fillText(`${count}/${need}`, x + w / 2, y - 5);
+  }
+}
+
+function drawMountedButton(ctx, x, y, w, h, pressed, label, color, need, count, mount) {
+  const depth = pressed ? 3 : 0; const thick = Math.max(6, Math.min(9, Math.min(w, h) * .28));
+  let bx = x + 2; let by = y + 2; let bw = w - 4; let bh = thick;
+  if (mount === 'left') { bx = x + depth; by = y + 2; bw = thick; bh = h - 4; }
+  else if (mount === 'right') { bx = x + w - thick - depth; by = y + 2; bw = thick; bh = h - 4; }
+  else by = y - depth;
+
+  ctx.fillStyle = 'rgba(30,25,35,.24)'; roundRect(ctx, bx + 2, by + 2, bw, bh, 3); ctx.fill();
+  ctx.fillStyle = pressed ? mixColor(color, '#ffffff', .22) : color; ctx.strokeStyle = '#342d38'; ctx.lineWidth = need >= 2 ? 2.8 : 2.2; roundRect(ctx, bx, by, bw, bh, 3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,.4)';
+  if (mount === 'ceiling') ctx.fillRect(bx + 4, by + 2, Math.max(0, bw - 8), 1.2);
+  else ctx.fillRect(bx + 2, by + 4, 1.2, Math.max(0, bh - 8));
+
+  if (!label && need < 2) return;
+  const panelW = Math.max(15, Math.min(24, w - (mount === 'ceiling' ? 6 : thick + 5)));
+  const panelH = need >= 2 ? 21 : 14;
+  let px = x + (w - panelW) / 2; let py = y + (h - panelH) / 2 + 2;
+  if (mount === 'left') px = x + thick + 3;
+  else if (mount === 'right') px = x + w - thick - panelW - 3;
+  else py = y + thick + 3;
+  px = Math.max(x + 1, Math.min(x + w - panelW - 1, px)); py = Math.max(y + 1, Math.min(y + h - panelH - 1, py));
+  ctx.fillStyle = mixColor(color, '#fff8e8', .7); ctx.strokeStyle = '#342d38'; ctx.lineWidth = 1.4; roundRect(ctx, px, py, panelW, panelH, 4); ctx.fill(); ctx.stroke();
+  if (label) {
+    ctx.fillStyle = '#fff8e5'; ctx.strokeStyle = 'rgba(38,32,42,.7)'; ctx.lineWidth = 2;
+    ctx.font = `900 ${Math.max(6, Math.min(8, (panelW - 3) / Math.max(1, label.length) * 1.25))}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const labelY = py + (need >= 2 ? 6 : panelH / 2); ctx.strokeText(label, px + panelW / 2, labelY); ctx.fillText(label, px + panelW / 2, labelY);
+  }
+  if (need >= 2) {
+    ctx.fillStyle = '#463a43'; ctx.font = '800 6px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(`${count}/${need}`, px + panelW / 2, py + 14);
+    const gap = Math.min(4, (panelW - 4) / need);
+    for (let i = 0; i < need; i += 1) { ctx.fillStyle = i < count ? '#fff1a4' : 'rgba(57,45,52,.42)'; ctx.beginPath(); ctx.arc(px + panelW / 2 + (i - (need - 1) / 2) * gap, py + panelH - 3, 1.2, 0, TAU); ctx.fill(); }
   }
 }
 

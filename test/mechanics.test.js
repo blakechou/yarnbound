@@ -310,3 +310,41 @@ test('alone, a plate-held door stays open a moment after stepping off', () => {
   assert.ok(d.open > 0.9, 'still open 1 s later');
   run(g, 120); assert.ok(d.open < 0.1, 'shut after the grace');
 });
+
+// ---- v5: balloons, wall and ceiling buttons, ceiling spikes ------------------------
+
+test('a balloon lifts you; down pops it; the stand refills', () => {
+  const g = new Game({ name: 'b', map: ['..........', '..........', '..........', '..........', '..........', '..........', '..........', '.S%.......', '##########'] });
+  const p = g.addPlayer(1, 'a', 0);
+  run(g, 40, { 1: { r: true } });
+  assert.ok(!p.balloon, 'walking past does not take it');
+  p.x = 2 * TILE + 5; run(g, 3, { 1: {} });
+  g.setInput(1, { g: true }); g.step(); g.setInput(1, {}); g.step();
+  assert.ok(p.balloon > 0, 'took the balloon');
+  const y0 = p.y; run(g, 40, { 1: {} });
+  assert.ok(p.y < y0 - 60, 'floats up');
+  g.setInput(1, { d: true }); g.step();
+  assert.equal(p.balloon, 0);
+  assert.ok(g.events.some(e => e.e === 'pop'));
+  run(g, 120, { 1: {} });
+  assert.equal(g.lv.balloons[0].ready, 1);
+});
+
+test('ceiling spikes knock out whoever floats into them', () => {
+  const g = new Game({ name: 'b', map: ['vvvvvvvvvv', '..........', '..........', '..........', '..........', '.S%.......', '##########'] });
+  const p = g.addPlayer(1, 'a', 0);
+  run(g, 30, { 1: {} });
+  p.x = 2 * TILE + 5; run(g, 2, { 1: {} });
+  g.setInput(1, { g: true }); g.step();
+  assert.ok(p.balloon > 0);
+  run(g, 120, { 1: {} });
+  assert.equal(g.phase === 'dead' || p.dead, true);
+});
+
+test('a wall button is pressed by touching it from the side', () => {
+  const g = new Game({ name: 'w', map: ['......#.A.', '.S...c#.A.', '######.###'], mounts: { c: 'right' }, doors: { A: 'c' }, latch: ['A'] });
+  const p = g.addPlayer(1, 'a', 0);
+  run(g, 60, { 1: { r: true } });
+  assert.equal(g.lv.buttons[0].mount, 'right');
+  assert.ok(g.lv.doors[0].latched, 'door latched by the wall button');
+});

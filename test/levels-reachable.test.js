@@ -26,7 +26,7 @@ function trySeq(li, setup, plan, goal, frames = 150) {
   const { g, p } = fresh(li);
   setup(g, p);
   for (let f = 0; f < frames; f++) {
-    g.setInput(1, plan(f));
+    g.setInput(1, plan(f, g, p));
     g.step();
     if (g.phase !== 'play') return false;
     if (goal(g, p)) return true;
@@ -190,6 +190,40 @@ function trySeqLift(li) {
 }
 for (const [, name, fn] of checks) test(name, () => assert.ok(fn(), `${name} is not reachable`));
 
+// up a chimney: run to the far wall, then grab and wall-jump from side to side; near the top,
+// climb-hop toward the exit and step onto it
+function chimneyTo(li, from, goal, top) {
+  for (const T of [16, 20, 24, 28]) for (const hold of [8, 14]) {
+    let start;
+    if (trySeq(li, (g, p) => standAt(g, p, ...from), (f, g, p) => {
+      const wall = g.touchingWall(p);
+      if (start === undefined && wall === 1) start = f;
+      if (start === undefined) return { r: true };
+      const t = (f - start) % T, nearTop = p.y + 26 < (top + 1.5) * TILE;
+      if (nearTop && wall === 1) return { g: true, j: t < hold, r: true, u: true };
+      if (nearTop && !p.anchor) return { r: true, j: t < hold };
+      return { g: true, j: t < hold };
+    }, goal, 900)) return true;
+    start = undefined;
+  }
+  return false;
+}
+// by balloon: walk into the stand, float up, steer over the ledge, pop the balloon
+function balloonTo(li, from, goal, [x0, , top]) {
+  for (const margin of [0.4, 1, 1.8]) for (const popIn of [0.5, 1.5, 3]) {
+    if (trySeq(li, (g, p) => standAt(g, p, ...from), (f, g, p) => {
+      if (!p.balloon) {   // walk to the stand, then press grab there
+        const st = g.lv.balloons.find(b => Math.abs(b.x + 16 - (p.x + 11)) < 60 && Math.abs(b.y - p.y) < 40);
+        const at = st && Math.abs(st.x + 16 - (p.x + 11)) < 10;
+        return at ? { g: f % 2 === 0 } : { r: true };
+      }
+      const high = p.y + 26 < (top - margin) * TILE;
+      return { r: true, d: high && p.x + 11 > (x0 + popIn) * TILE };
+    }, goal, 900)) return true;
+  }
+  return false;
+}
+
 // section-built levels list their own moves (parts.js)
 function runRoute(li, r) {
   const [type, from, to, arg] = r;
@@ -201,6 +235,8 @@ function runRoute(li, r) {
     case 'hook': return hookTo(li, from, onHook(...to), arg);
     case 'hookLand': return hookTo(li, from, land(), arg);
     case 'climb': return wallClimb(li, from, land(), arg);
+    case 'chimney': return chimneyTo(li, from, land(), to[2]);
+    case 'balloon': return balloonTo(li, from, land(), to);
     case 'ride': return trySeq(li, (g, p) => standAt(g, p, ...from), f => (f < arg ? {} : { r: true }), land(), arg + 300);
     case 'mover':   // step on, ride, then run off the far end with a hop
       for (const early of [0, 20, 40]) for (let jf = 0; jf <= 30; jf += 3)

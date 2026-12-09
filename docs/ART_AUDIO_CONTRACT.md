@@ -258,3 +258,25 @@ The `drawProp(ctx, kind, x, y, w, h, state, theme, t)` signature is unchanged an
 
 `sfx(name, opts)` adds `'key'` (bright pickup chime), `'unlock'` (clunk plus chime), `'down'`
 (soft comic flop/squish), `'revive'` (rising sparkle pop), and `'gust'` (whoosh).
+
+## v5
+
+All existing signatures and fail-soft behaviour remain compatible.
+
+- `drawProp(ctx, 'balloonStand', x, y, w, h, state, theme, t)` draws a floor pump/stand and a
+  tied pastel balloon. `w` and `h` fall back to 32 px through `drawProp`; `state.ready` is clamped
+  to `0..1`: `0` shows only the stand, values between inflate and raise the balloon, and `1` shows
+  the full balloon bobbing up to roughly 40 px above the cell.
+- `drawPlayer(ctx, p, t)` accepts optional `p.balloon`. Any truthy non-number draws a full balloon;
+  a number is clamped to `0..1` and treated as remaining lifetime. Below `0.25` the balloon flashes
+  and wobbles. Its string stays tied to the critter head in every movement state and coexists with
+  `p.hasKey`.
+- Button state adds optional `state.mount`: `'floor'` (default and the existing pressure-plate
+  appearance), `'left'`, `'right'`, or `'ceiling'`. Wall mounts use the named cell edge and move
+  inward when pressed (a left mount moves right, a right mount moves left); a ceiling mount moves
+  upward. `pressed`, `label`/`id`, `color`, `need`, and `count` keep their existing meanings, with
+  an upright badge and progress readout on non-floor mounts.
+- `drawTile(ctx, 'spikesDown', x, y, mask, theme, t)` draws cached ceiling spikes pointing down
+  and occupying approximately the top 18–20 px of the cell.
+- `sfx(name, opts)` adds `'balloon'` (inflating/grab squeak) and `'pop'` (balloon burst). It also
+  accepts `'press'`, which deliberately reuses the existing soft mechanical `'button'` click.

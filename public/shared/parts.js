@@ -8,10 +8,9 @@
 
 const PLATES = 'abcdefghijklmn';
 const DOORS = 'ABDEFHILMN';
-const H = 26;        // level height in tiles
-const START_F = 18;  // starting floor top row
+const H0 = 26;       // default level height in tiles (tall levels pass `height`)
 
-function grid() {
+function grid(H) {
   const rows = Array.from({ length: H }, () => []);
   const g = {
     set(x, y, c) {
@@ -32,12 +31,12 @@ function grid() {
 
 // ---------------------------------------------------------------------------
 // The build context handed to every section.
-function context() {
+function context(H = H0) {
   const k = {
-    b: grid(), x: 0, F: START_F, H,
+    b: grid(H), x: 0, F: H - 8, H,
     nextPlate: 0, nextDoor: 0,
     doors: {}, latch: [], weights: {}, timers: {}, movers: [], cutters: [], winds: [], routes: [],
-    scissorCells: [], keys: [], locks: 0, team: [],
+    scissorCells: [], keys: [], locks: 0, team: [], mounts: {},
     keyAt(x, y) { k.keys.push([x, y]); },
     plate() { if (k.nextPlate >= PLATES.length) throw new Error('too many plates'); return PLATES[k.nextPlate++]; },
     door() { if (k.nextDoor >= DOORS.length) throw new Error('too many doors'); return DOORS[k.nextDoor++]; },
@@ -298,7 +297,7 @@ export const P = {
     return k => {
       const x = k.x;
       k.pit(x, x + 6);
-      k.winds.push({ x0: x, y0: 0, x1: x + 6, y1: H - 3, fx: 900, fy: 0 });
+      k.winds.push({ x0: x, y0: 0, x1: x + 6, y1: k.H - 3, fx: 900, fy: 0 });
       k.ground(x + 7, x + 12, k.F);
       k.route(['jump', [x - 2, k.F], [x + 7, x + 12, k.F], 1]);
       k.x += 13;
@@ -407,6 +406,115 @@ export const P = {
       k.x += 14;
     };
   },
+  // ---- going up and down ----
+  // a chimney h tall, 3 wide: grab a wall, jump to the other one, grab, and so on up.
+  // The way in is under the left wall; the way out is onto the block on the right at the top.
+  chimney(h, spikes = false) {
+    return k => {
+      const x = k.x, F = k.F, top = F - h;
+      k.ground(x - 1, x + 3, F);
+      k.b.rect(x, top - 1, x, F - 3);                 // left wall (open at the bottom to walk in)
+      k.b.rect(x - 1, top - 1, x, top - 1);
+      k.ground(x + 4, x + 10, top);                   // right wall = the block's face; exit on its top
+      if (spikes) for (let y = F - 5; y > top + 2; y -= 4) k.b.set(x + 1, y, '^');  // spiky stubs to dodge
+      k.route(['chimney', [x + 1, F], [x + 5, x + 10, top], 1]);
+      k.F = top; k.x = x + 11;
+    };
+  },
+  // a zigzag of small ledges up a shaft, n ledges (rounded up to even), each 2 higher
+  // (one-way: jump up through them); the last one is on the right, next to the exit
+  tower(n, solid = false) {
+    n += n % 2;
+    return k => {
+      const x = k.x, F = k.F;
+      k.ground(x - 1, x + 8, F);
+      let from = [x, F], dir = 1;
+      for (let i = 0; i < n; i++) {
+        const top = F - 2 * (i + 1), x0 = i % 2 ? x + 5 : x + 1;
+        k.b.rect(x0, top, x0 + 2, top, solid ? '#' : '=');
+        k.route(['jump', from, [x0, x0 + 2, top], dir]);
+        from = [i % 2 ? x0 : x0 + 2, top]; dir = i % 2 ? -1 : 1;
+      }
+      const top = F - 2 * (n + 1);
+      k.ground(x + 9, x + 15, top);
+      k.route(['jump', [x + 7, F - 2 * n], [x + 9, x + 15, top], 1]);
+      k.F = top; k.x = x + 16;
+    };
+  },
+  // down a shaft by little ledges, left and right (n rounded up to even), spikes at the bottom
+  zigzagDown(n) {
+    n += n % 2;
+    return k => {
+      const x = k.x, F = k.F, bottom = F + 3 * (n + 1);
+      k.ground(x - 1, x + 1, F);
+      k.ground(x + 2, x + 8, bottom + 1);
+      k.b.rect(x + 2, bottom, x + 8, bottom, '^');
+      let from = [x + 1, F];
+      for (let i = 0; i < n; i++) {
+        const top = F + 3 * (i + 1), x0 = i % 2 ? x + 5 : x + 2, dir = i % 2 ? 1 : (i ? -1 : 1);
+        k.b.rect(x0, top, x0 + 2, top);
+        k.route(['walk', from, [x0, x0 + 2, top], dir]);
+        from = [i % 2 ? x0 : x0 + 2, top];
+      }
+      k.ground(x + 9, x + 14, bottom);
+      k.route(['walk', [x + 7, F + 3 * n], [x + 9, x + 14, bottom], 1]);
+      k.F = bottom; k.x = x + 15;
+    };
+  },
+
+  // ---- balloons (chapter 3) ----
+  // a balloon stand at the bottom, a ledge h (≤ 11) up behind a glossy wall, spikes on the ceiling
+  balloonUp(h) {
+    return k => {
+      const x = k.x, F = k.F, top = F - h;
+      k.ground(x, x + 5, F);
+      k.b.set(x + 2, F - 1, '%');
+      k.ground(x + 6, x + 12, top);
+      k.b.rect(x + 6, top, x + 6, F - 1, '|');
+      k.b.rect(x, top - 7, x + 12, top - 7);
+      k.b.rect(x, top - 6, x + 5, top - 6, 'v');
+      k.route(['balloon', [x + 1, F], [x + 7, x + 12, top], 1]);
+      k.F = top; k.x = x + 13;
+    };
+  },
+  // a button on the ceiling, only reachable by balloon; it opens the gate ahead for good
+  balloonButton(h = 7) {
+    return k => {
+      const x = k.x, F = k.F, p = k.plate();
+      k.ground(x, x + 13, F);
+      k.b.set(x + 2, F - 1, '%');
+      k.b.rect(x, F - h - 1, x + 7, F - h - 1);
+      k.b.set(x + 5, F - h, p); k.mounts[p] = 'ceiling';
+      k.b.rect(x + 1, F - h, x + 3, F - h, 'v');
+      k.gate(x + 10, F, p, { latch: true });
+      k.route(['walk', [x, F], [x + 11, x + 13, F], 1]);
+      k.team.push({ type: 'balloonPress', start: [x, F], plate: p });
+      k.x += 14;
+    };
+  },
+  // a button on the glossy wall of a spike pit: lower a friend on the yarn to press it
+  // (alone: little ledges). It opens the gate after the pit for good.
+  wallButton(depth = 2) {
+    return k => {
+      const x = k.x, F = k.F, p = k.plate();
+      k.ground(x, x + 4, F);
+      k.pit(x + 5, x + 7);
+      k.ground(x + 8, x + 17, F);
+      k.b.rect(x + 4, F + 1, x + 4, k.H - 3, '|'); k.b.rect(x + 8, F + 1, x + 8, k.H - 3, '|');
+      k.b.set(x + 5, F + depth, p); k.mounts[p] = 'left';
+      k.b.rect(x + 5, F + depth + 1, x + 6, F + depth + 1, ':');
+      k.b.set(x + 7, F + 1, ':');
+      k.gate(x + 13, F, p, { latch: true });
+      k.route(['jump', [x + 3, F], [x + 5, x + 6, F + depth + 1], 1]);
+      k.route(['jump', [x + 5, F + depth + 1], [x + 7, x + 7, F + 1], 1]);
+      k.route(['jump', [x + 7, F + 1], [x + 8, x + 12, F], 1]);
+      k.route(['jump', [x + 3, F], [x + 8, x + 12, F], 1]);
+      k.route(['walk', [x + 10, F], [x + 14, x + 17, F], 1]);
+      k.team.push({ type: 'rappel', edge: [x + 4, F], plate: p });
+      k.x += 18;
+    };
+  },
+
   // ---- teamwork ----
   // a key hanging under the cliff edge over a spike pit with glossy walls: one critter grabs
   // the edge, the other is lowered on the yarn to fetch it, then climbs the yarn back up.
@@ -417,7 +525,7 @@ export const P = {
       k.ground(x, x + 4, F);
       k.pit(x + 5, x + 7);
       k.ground(x + 8, x + 13, F);
-      k.b.rect(x + 4, F + 1, x + 4, H - 3, '|'); k.b.rect(x + 8, F + 1, x + 8, H - 3, '|');
+      k.b.rect(x + 4, F + 1, x + 4, k.H - 3, '|'); k.b.rect(x + 8, F + 1, x + 8, k.H - 3, '|');
       k.b.set(x + 5, F + depth, '*'); k.keyAt(x + 5, F + depth);
       k.b.rect(x + 5, F + depth + 1, x + 6, F + depth + 1, ':');
       k.b.set(x + 7, F + 1, ':');
@@ -472,11 +580,11 @@ export const P = {
 };
 
 // Build a level from sections.
-export function compose({ name, theme, hint, parts, needles, scissorPeriod, beltSpeed, clouds }) {
-  const k = context();
+export function compose({ name, theme, hint, parts, needles, scissorPeriod, beltSpeed, clouds, height }) {
+  const k = context(height);
   for (const part of parts) {
     part(k);
-    if (k.F < 4 || k.F > H - 4) throw new Error(`${name}: floor out of range (${k.F})`);
+    if (k.F < 4 || k.F > k.H - 4) throw new Error(`${name}: floor out of range (${k.F})`);
   }
   // scissors offsets go in reading order (row by row), then the patrolling cutters
   const cells = k.scissorCells.slice().sort((a, b) => a.y - b.y || a.x - b.x);
@@ -500,5 +608,6 @@ export function compose({ name, theme, hint, parts, needles, scissorPeriod, belt
   if (needles) def.needles = needles;
   if (beltSpeed) def.beltSpeed = beltSpeed;
   if (clouds) def.clouds = clouds;
+  if (Object.keys(k.mounts).length) def.mounts = k.mounts;
   return def;
 }

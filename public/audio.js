@@ -289,7 +289,8 @@ export function sfx(name, opts) {
       case 'checkpoint': [523, 659, 784].forEach((f, i) => tone(channel, f, now + i * .1, .3, .09, 'sine', .008, .22, (i - 1) * .25)); break;
       case 'death': glide(channel, 330, 72, now, .55, .16, 'sawtooth'); noise(channel, now, .34, .09, 440); break;
       case 'respawn': [262, 392, 523].forEach((f, i) => tone(channel, f, now + i * .08, .34, .085, 'triangle', .01, .22)); break;
-      case 'button': glide(channel, 180, 105, now, .12, .14, 'square'); noise(channel, now, .07, .055, 700); break;
+      case 'button':
+      case 'press': glide(channel, 180, 105, now, .12, .14, 'square'); noise(channel, now, .07, .055, 700); break;
       case 'door': glide(channel, 92, 58, now, .62, .105, 'sawtooth'); noise(channel, now, .75, .07, 520); break;
       case 'spring': glide(channel, 120, 710, now, .28, .16, 'triangle'); tone(channel, 890, now + .2, .1, .06, 'sine'); break;
       case 'win': [523, 659, 784, 1047].forEach((f, i) => tone(channel, f, now + i * .09, i === 3 ? .65 : .2, .09, 'triangle', .008, .2, (i % 2 ? .25 : -.25))); break;
@@ -309,6 +310,8 @@ export function sfx(name, opts) {
       case 'down': glide(channel, 155, 62, now, .24, .11, 'sine'); noise(channel, now + .02, .17, .095, 410); tone(channel, 92, now + .04, .18, .07, 'triangle', .006, .14); break;
       case 'revive': [392, 523, 659, 1047].forEach((f, i) => tone(channel, f, now + i * .065, i === 3 ? .42 : .2, .07, i === 3 ? 'sine' : 'triangle', .004, .22, (i % 2 ? .22 : -.22))); glide(channel, 620, 1480, now + .08, .28, .045, 'sine'); noise(channel, now + .16, .1, .018, 7200); break;
       case 'gust': noise(channel, now, .62, .13, 1750); glide(channel, 980, 240, now, .54, .075, 'sine'); noise(channel, now + .08, .36, .05, 3600, .25); break;
+      case 'balloon': glide(channel, 315, 690, now, .2, .09, 'sine'); glide(channel, 520, 410, now + .06, .16, .055, 'triangle'); noise(channel, now + .025, .12, .018, 2600); break;
+      case 'pop': noise(channel, now, .09, .17, 3900); glide(channel, 980, 170, now, .11, .1, 'triangle'); tone(channel, 118, now + .035, .13, .07, 'sine', .002, .1); break;
       default: break;
     }
   } catch (_) { /* no-op */ }

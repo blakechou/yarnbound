@@ -26,9 +26,12 @@ const REEL_BACK = 220;
 const HOOK_RANGE = 40;
 const MAX_WALL_HOPS = 2;     // climb-hops up a wall before you must land
 const DEATH_DELAY = 0.9;
-const REVIVE_GRACE = 1.2;
-const DOWN_MIN = 1.0;
-const SOLO_HOLD = 2.5;            // alone: plate-held doors stay open this long after you step off            // a knocked-out critter stays down at least this long        // seconds a revived critter can't be knocked out again
+const REVIVE_GRACE = 1.2;        // seconds a revived critter can't be knocked out again
+const DOWN_MIN = 1.0;            // a knocked-out critter stays down at least this long
+const SOLO_HOLD = 2.5;           // alone: plate-held doors stay open this long after you step off
+const BALLOON_TIME = 9;          // seconds a balloon lasts
+const BALLOON_RISE = 150;        // px/s a balloon carries you up
+const BALLOON_RESPAWN = 0.8;     // seconds before a stand has a new balloon
 const DOWN_WEIGHT = 0.35;        // a knocked-out critter is dragged: the yarn pulls the living back
 const DRAG_SPEED = 0.62;         // running speed while dragging a knocked-out neighbour
 const CLOUD_PERIOD = 3.2, CLOUD_ON = 0.62;   // vanishing clouds: cycle, fraction of it they are there
@@ -58,7 +61,7 @@ export function parseLevel(def) {
     spawns: [], checkpoints: [], goal: null, buttons: [], doors: [], springs: [], hooks: [],
     movers: [], crumbles: [], crumbleAt: new Map(), scissors: [], winds: [], rise: null,
     slick: new Uint8Array(w * h), belt: new Int8Array(w * h), needles: [],
-    keys: [], clouds: [], cloudAt: new Set(), soloAt: new Set(),
+    keys: [], clouds: [], cloudAt: new Set(), soloAt: new Set(), spikeDown: new Set(), balloons: [],
   };
   const doorCells = {};
   let goalMinX = Infinity, goalMinY = Infinity, goalMaxX = -Infinity, goalMaxY = -Infinity;
@@ -70,6 +73,8 @@ export function parseLevel(def) {
         case '#': tiles[i] = T_SOLID; break;
         case '=': tiles[i] = T_ONEWAY; break;
         case '^': tiles[i] = T_SPIKES; break;
+        case 'v': tiles[i] = T_SPIKES; lv.spikeDown.add(i); break;      // spikes hanging from a ceiling
+        case '%': lv.balloons.push({ x: x * TILE, y: y * TILE, w: TILE, h: TILE, ready: 1, timer: 0 }); break;
         case 'S': lv.spawns.push({ x: x * TILE + TILE / 2, y: (y + 1) * TILE }); break;
         case 'C': lv.checkpoints.push({ x: x * TILE, y: (y - 1) * TILE, w: TILE, h: TILE * 2,
           sx: x * TILE + TILE / 2, sy: (y + 1) * TILE }); break;
@@ -99,7 +104,10 @@ export function parseLevel(def) {
           cx: x * TILE + TILE / 2, cy: y * TILE + TILE / 2, used: false }); break;
         default:
           if (c >= 'a' && c <= 'n') {
-            lv.buttons.push({ id: c, x: x * TILE + 2, y: y * TILE + 24, w: TILE - 4, h: 8, pressed: false });
+            const mount = def.mounts && def.mounts[c];   // 'left' / 'right' wall, or 'ceiling'
+            lv.buttons.push(mount
+              ? { id: c, mount, x: x * TILE, y: y * TILE, w: TILE, h: TILE, pressed: false }
+              : { id: c, x: x * TILE + 2, y: y * TILE + 24, w: TILE - 4, h: 8, pressed: false });
           } else if (DOOR_LETTERS.includes(c)) {
             (doorCells[c] ||= []).push({ x, y });
           }
@@ -582,7 +590,13 @@ export class Game {
         if (wz.fy) p.vy = Math.max(-WIND_MAX_UP, p.vy + wz.fy * DT);
       }
     }
-    p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * DT);
+    if (p.balloon > 0) {
+      // floating: pop it with down (or jump), or wait until it gives out
+      p.balloon -= DT;
+      if ((inp.d && !prev.d) || jumpPressed || p.balloon <= 0) this.popBalloon(p);
+      else p.vy += (-BALLOON_RISE - p.vy) * Math.min(1, 5 * DT);
+    }
+    if (!(p.balloon > 0)) p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * DT);
     if (ground && ground.mover && onGround) { this.moveBy(p, ground.mover.dx, ground.mover.dy); }
     if (ground && !ground.mover && onGround) {
       const belt = this.beltUnder(p);
@@ -614,6 +628,12 @@ export class Game {
     const hit = this.moveBy(p, p.vx * DT, p.vy * DT);
     if (hit.d || hit.u) p.vy = 0;
     if (hit.l || hit.r) p.vx = 0;
+  }
+
+  popBalloon(p) {
+    if (!p.balloon) return;
+    p.balloon = 0;
+    this.emit('pop', { x: p.x + PW / 2, y: p.y - 30, id: p.id });
   }
 
   // climbed all the way up the yarn to a neighbour above who stands or holds on
@@ -737,7 +757,8 @@ export class Game {
     // buttons
     for (const b of lv.buttons) {
       const was = b.pressed;
-      b.count = this.players.filter(p => rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4)).length;
+      b.count = this.players.filter(p => b.mount ? rectsOverlap(p.x, p.y, PW, PH, b.x, b.y, b.w, b.h)
+        : rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4)).length;
       b.pressed = b.count >= this.needOf(b);
       if (b.pressed && !was) this.emit('button', b);
     }
@@ -844,6 +865,15 @@ export class Game {
       if (this.riseDelay > 0) this.riseDelay -= DT;
       else this.dyeY = Math.max(-TILE * 4, this.dyeY - lv.rise.speed * DT);
     }
+    // balloon stands: walk into one to take its balloon
+    for (const st of lv.balloons) {
+      if (st.ready < 1) { st.timer -= DT; st.ready = Math.max(0, Math.min(1, 1 - st.timer / BALLOON_RESPAWN)); continue; }
+      // press grab at the stand to take its balloon (walking past does nothing)
+      const p = this.players.find(q => !q.dead && !q.balloon && q.input.g && !q.prevInput.g && rectsOverlap(q.x, q.y, PW, PH, st.x - 4, st.y - TILE, st.w + 8, st.h + TILE));
+      if (!p) continue;
+      p.balloon = BALLOON_TIME; st.ready = 0; st.timer = BALLOON_RESPAWN;
+      this.emit('balloon', p);
+    }
     // ledges for a lone player
     const alone = this.players.length === 1;
     for (const i of lv.soloAt) lv.tiles[i] = alone ? T_ONEWAY : T_EMPTY;
@@ -911,7 +941,9 @@ export class Game {
         const y0 = Math.floor(y / TILE), y1 = Math.floor((y + h) / TILE);
         for (let ty = y0; ty <= y1 && !dead; ty++)
           for (let tx = x0; tx <= x1 && !dead; tx++)
-            if (this.tileAt(tx, ty) === T_SPIKES && rectsOverlap(x, y, w, h, tx * TILE + 4, ty * TILE + 14, TILE - 8, TILE - 14)) dead = true;
+            if (this.tileAt(tx, ty) === T_SPIKES && (lv.spikeDown.has(ty * lv.w + tx)
+              ? rectsOverlap(p.x + 4, p.y, PW - 8, PH - 6, tx * TILE + 4, ty * TILE, TILE - 8, 16)
+              : rectsOverlap(x, y, w, h, tx * TILE + 4, ty * TILE + 14, TILE - 8, TILE - 14))) dead = true;
       }
       if (!dead) for (const n of lv.needles) {
         if (n.deadly && rectsOverlap(p.x + 4, p.y + 8, PW - 8, PH - 8, n.x + 4, n.y + 14, TILE - 8, TILE - 14)) { dead = true; break; }
@@ -954,6 +986,7 @@ export class Game {
   }
 
   knockOut(p, fellOut) {
+    this.popBalloon(p);
     // a key goes back where it was found (no shortcuts by falling into spikes with it)
     for (const k of this.lv.keys) if (k.holder === p.id) { k.holder = null; k.x = k.hx; k.y = k.hy; }
     p.keys = 0;
@@ -975,7 +1008,8 @@ export class Game {
     for (const l of this.links) l.len = LINK_MAX;
     for (const c of this.lv.crumbles) { c.state = 'idle'; c.timer = 0; this.lv.tiles[c.i] = T_SOLID; }
     for (const d of this.lv.doors) d.holdLeft = 0;
-    for (const p of this.players) { p.grace = REVIVE_GRACE; p.safeX = p.safeY = undefined; }
+    for (const p of this.players) { p.grace = REVIVE_GRACE; p.safeX = p.safeY = undefined; p.balloon = 0; }
+    for (const st of this.lv.balloons) { st.ready = 1; st.timer = 0; }
     // a key nobody has used yet goes back where it was found
     for (const k of this.lv.keys) if (!k.used) { k.holder = null; k.x = k.hx; k.y = k.hy; }
     for (const p of this.players) p.keys = 0;
@@ -1010,7 +1044,7 @@ export class Game {
       phase: this.phase,
       deaths: this.deaths,
       cp: this.checkpoint,
-      players: this.players.map(p => [p.id, r1(p.x), r1(p.y), Math.round(p.vx), Math.round(p.vy), p.facing, p.state, p.keys]),
+      players: this.players.map(p => [p.id, r1(p.x), r1(p.y), Math.round(p.vx), Math.round(p.vy), p.facing, p.state, p.keys, p.balloon > 0 ? r2(p.balloon / BALLOON_TIME) : 0]),
       links: this.links.map(l => Math.round(l.len)),
       doors: lv.doors.map(d => r2(d.open)),
       buttons: lv.buttons.map(b => b.pressed ? 1 : 0),
@@ -1027,6 +1061,7 @@ export class Game {
       needles: lv.needles.map(n => r2(n.out)),
       dye: this.dyeY === null ? null : r1(this.dyeY),
       keys: lv.keys.map(k => (k.holder || k.used ? 0 : [r1(k.x), r1(k.y)])),
+      balloons: lv.balloons.map(st => r2(st.ready)),
       keyHeld: lv.keys.map(k => (k.used ? -1 : k.holder || 0)),   // -1 used, else who carries it
       clouds: lv.clouds.map(c => (c.warn ? -1 : 1) * r2(c.solid)),
       winds: lv.winds.map(wz => wz.period ? [r2(wz.on), wz.warn] : 1),

@@ -31,12 +31,13 @@ export function rappel(def, t) {
     const { g, a, b } = pair(def);
     stand(a, ex, F); stand(b, ex - 1, F);
     play(g, 5, { 1: () => ({ g: true }), 2: () => ({}) });
-    const got = play(g, 200, { 1: () => ({ g: true }), 2: f => ({ r: f < 30, u: false }) }, () => b.keys > 0);
+    const done = () => t.plate ? g.lv.doors.some(d => d.latched && d.needs.some(gr => gr.includes(t.plate))) : b.keys > 0;
+    const got = play(g, 200, { 1: () => ({ g: true }), 2: f => ({ r: f < 30, u: false }) }, done);
     if (!got || b.dead) continue;
     // B climbs to the top of the yarn and jumps off it onto the edge, A still holding on
     play(g, climb, { 1: () => ({ g: true }), 2: () => ({ u: true }) });
     const up = play(g, back + 60, { 1: () => ({ g: true }), 2: f => ({ j: f < 14, l: f > 6 }) },
-      () => !b.dead && b.keys > 0 && b.onGround && b.y + 26 <= F * TILE + 1);
+      () => !b.dead && done() && b.onGround && b.y + 26 <= F * TILE + 1);
     if (up && !a.dead && !b.dead) return true;
   }
   return false;
@@ -50,10 +51,36 @@ export function cage(def, t) {
   if (!got) return false;
   return play(g, 120, { 1: () => ({}), 2: () => ({ l: true }) }, () => b.x < t.door[0] * TILE - 26) && !b.dead;
 }
-const RUN = { rappel, cage };
+// both take a balloon from the stand, float up, and the ceiling button gets pressed
+export function balloonPress(def, t) {
+  for (const gap of [10, 30, 60]) {
+    const { g, a, b } = pair(def);
+    const [sx, F] = t.start;
+    stand(a, sx + 1, F); stand(b, sx, F);
+    const pressed = () => g.lv.buttons.some(bt => bt.id === t.plate && bt.pressed);
+    const steer = p => ({ r: p.x + 11 < (sx + 5.5) * TILE, l: p.x + 11 > (sx + 5.8) * TILE });
+    // walk to the stand (x + 2) and press grab until a balloon comes
+    const take = (p, f, wait) => {
+      if (f < wait) return {};
+      const dx = (sx + 2.5) * TILE - (p.x + 11);
+      return Math.abs(dx) < 8 ? { g: f % 2 === 0 } : { r: dx > 0, l: dx < 0 };
+    };
+    const ok = play(g, 700, { 1: f => (a.balloon ? steer(a) : take(a, f, 0)),
+      2: f => (b.balloon ? steer(b) : take(b, f, gap)) }, pressed);
+    if (ok && !a.dead && !b.dead) return true;
+  }
+  return false;
+}
+const RUN = { rappel, cage, balloonPress };
 
 test('the test level: rappel and cage work for two', () => {
   const def = compose({ name: 'team', theme: 'yarnroom', parts: [P.start(), P.rappelKey(), P.cageKey(), P.lock(), P.goal()] });
+  for (const t of def.team) assert.ok(RUN[t.type](def, t), t.type);
+});
+
+test('the test level: wall button, balloon button, chimney, tower, zigzag, balloon ledge', () => {
+  const def = compose({ name: 'team2', theme: 'storm', height: 40, parts: [P.start(), P.wallButton(), P.balloonButton(),
+    P.chimney(10), P.tower(4), P.zigzagDown(3), P.balloonUp(9), P.key(), P.goal()] });
   for (const t of def.team) assert.ok(RUN[t.type](def, t), t.type);
 });
 
