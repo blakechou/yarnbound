@@ -473,7 +473,7 @@ function withKey(def, { theme, cp, ahead = 3, gap = 2 }) {
 // the route test plays every one of them.
 
 const NEEDLES = { period: 2.0, out: 0.45, wave: -0.08 };
-const CLOUDS = { period: 3.2, on: 0.62, wave: 0.07 };
+const CLOUDS = { period: 3.2, on: 0.62, wave: -0.07 };   // the wave runs left to right, the way you go
 const KEY = '拿到鑰匙才能打開終點前的鎖門。';
 
 // Chapter 1 — 毛線房間: jumps, paper bridges, hooks, springs, climbing walls, simple plates.

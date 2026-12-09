@@ -273,3 +273,21 @@ test('a knocked-out carrier drops the key where they last stood; a full reset se
   assert.equal(key.x, key.hx);
   assert.equal(a.keys + b.keys, 0);
 });
+
+test('cloud waves run the way you travel: the left clouds come and go first', () => {
+  const g = new Game({ name: 'c', map: ['..........', '.S........', '~~~~~~~~~~', '..........'], clouds: { period: 3.2, on: 0.62, wave: -0.07 } });
+  g.addPlayer(1, 'a', 0);
+  const L = g.lv.clouds[2], R = g.lv.clouds[4];   // two clouds apart, like stepping stones
+  const off = { L: -1, R: -1 }, was = { L: 1, R: 1 };
+  for (let i = 0; i < 600; i++) {
+    g.step();
+    for (const [n, c] of [['L', L], ['R', R]]) {
+      const on = g.lv.tiles[c.i] ? 1 : 0;
+      if (i > 200 && off[n] < 0 && was[n] && !on) off[n] = i;   // first vanish after settling
+      was[n] = on;
+    }
+  }
+  // the left one vanishes first, the right one a little later (well under half a cycle)
+  const d = ((off.R - off.L) + 192) % 192;
+  assert.ok(d > 0 && d < 96, JSON.stringify(off));
+});
