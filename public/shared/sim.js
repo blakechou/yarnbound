@@ -27,7 +27,8 @@ const HOOK_RANGE = 40;
 const MAX_WALL_HOPS = 2;     // climb-hops up a wall before you must land
 const DEATH_DELAY = 0.9;
 const REVIVE_GRACE = 1.2;
-const DOWN_MIN = 1.0;            // a knocked-out critter stays down at least this long        // seconds a revived critter can't be knocked out again
+const DOWN_MIN = 1.0;
+const SOLO_HOLD = 2.5;            // alone: plate-held doors stay open this long after you step off            // a knocked-out critter stays down at least this long        // seconds a revived critter can't be knocked out again
 const DOWN_WEIGHT = 0.35;        // a knocked-out critter is dragged: the yarn pulls the living back
 const DRAG_SPEED = 0.62;         // running speed while dragging a knocked-out neighbour
 const CLOUD_PERIOD = 3.2, CLOUD_ON = 0.62;   // vanishing clouds: cycle, fraction of it they are there
@@ -57,7 +58,7 @@ export function parseLevel(def) {
     spawns: [], checkpoints: [], goal: null, buttons: [], doors: [], springs: [], hooks: [],
     movers: [], crumbles: [], crumbleAt: new Map(), scissors: [], winds: [], rise: null,
     slick: new Uint8Array(w * h), belt: new Int8Array(w * h), needles: [],
-    keys: [], clouds: [], cloudAt: new Set(),
+    keys: [], clouds: [], cloudAt: new Set(), soloAt: new Set(),
   };
   const doorCells = {};
   let goalMinX = Infinity, goalMinY = Infinity, goalMaxX = -Infinity, goalMaxY = -Infinity;
@@ -80,6 +81,8 @@ export function parseLevel(def) {
         case '>': tiles[i] = T_SOLID; lv.belt[i] = 1; break;
         case '*': lv.keys.push({ x: x * TILE, y: y * TILE, hx: x * TILE, hy: y * TILE, w: TILE, h: TILE, holder: null, used: false }); break;
         case '&': (doorCells['&'] ||= []).push({ x, y }); break;
+        case ':':   // a ledge that is only there when someone plays alone (team moves need a partner)
+          tiles[i] = T_ONEWAY; lv.soloAt.add(i); break;
         case '~':   // a cloud: stand on it from above; it comes and goes on a cycle
           tiles[i] = T_ONEWAY; lv.cloudAt.add(i);
           lv.clouds.push({ i, x: x * TILE, y: y * TILE, tx: x, solid: 1, warn: 0 });
@@ -537,6 +540,8 @@ export class Game {
     }
 
     // ---- jump ---------------------------------------------------------------
+    // at the top of the yarn under a teammate who stands or holds on, you can jump off it
+    if (p.jumpBuf > 0 && p.coyote <= 0 && this.ropeTop(p)) { p.coyote = DT; this.emit('climb', p); }
     if (p.jumpBuf > 0 && p.coyote > 0) {
       p.vy = -JUMP_V;
       p.jumpBuf = 0; p.coyote = 0;
@@ -609,6 +614,19 @@ export class Game {
     const hit = this.moveBy(p, p.vx * DT, p.vy * DT);
     if (hit.d || hit.u) p.vy = 0;
     if (hit.l || hit.r) p.vx = 0;
+  }
+
+  // climbed all the way up the yarn to a neighbour above who stands or holds on
+  ropeTop(p) {
+    const i = this.players.indexOf(p);
+    for (const j of [i - 1, i + 1]) {
+      const q = this.players[j];
+      if (!q || q.dead || q.y >= p.y - 4) continue;
+      if (!q.anchor && !this.standingOn(q)) continue;
+      const link = this.links[Math.min(i, j)];
+      if (link && link.len <= LINK_MIN + 4 && dist(p, q) >= link.len - 6) return true;
+    }
+    return false;
   }
 
   // is p tied to a knocked-out neighbour that the yarn is pulling?
@@ -738,8 +756,10 @@ export class Game {
         const nots = group.filter(t => t[0] === '!'), ons = group.filter(t => t[0] !== '!');
         return nots.every(t => !isDown(t.slice(1))) && (solo && ons.length > 1 ? ons.some(isDown) : ons.every(isDown));
       });
-      if (d.timer) {
-        if (held) d.holdLeft = d.timer;
+      // alone, a door held open by a plate stays open a moment after you step off it
+      const timer = d.timer || (solo && !d.latch && !d.needs.some(g => g.some(t => t[0] === '!')) ? SOLO_HOLD : 0);
+      if (timer) {
+        if (held) d.holdLeft = timer;
         else if (d.holdLeft > 0) {
           const before = Math.ceil(d.holdLeft);
           d.holdLeft = Math.max(0, d.holdLeft - DT);
@@ -824,6 +844,9 @@ export class Game {
       if (this.riseDelay > 0) this.riseDelay -= DT;
       else this.dyeY = Math.max(-TILE * 4, this.dyeY - lv.rise.speed * DT);
     }
+    // ledges for a lone player
+    const alone = this.players.length === 1;
+    for (const i of lv.soloAt) lv.tiles[i] = alone ? T_ONEWAY : T_EMPTY;
     // keys: walk into one to pick it up; touch a locked door while carrying one to open it
     for (const k of lv.keys) {
       if (k.holder || k.used) continue;
@@ -931,7 +954,9 @@ export class Game {
   }
 
   knockOut(p, fellOut) {
-    this.dropKeys(p);
+    // a key goes back where it was found (no shortcuts by falling into spikes with it)
+    for (const k of this.lv.keys) if (k.holder === p.id) { k.holder = null; k.x = k.hx; k.y = k.hy; }
+    p.keys = 0;
     p.dead = true; p.downT = 0; p.state = 'downed'; p.anchor = null; p.vx *= 0.3;
     if (fellOut) this.rescue(p);
     this.emit('down', p);

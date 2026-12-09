@@ -678,7 +678,7 @@ function buildTileCache() {
   };
   for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
     const t = kindAt(x, y);
-    if (!t || t === 'crumble' || lv.cloudAt.has(y * lv.w + x)) continue;   // paper blocks and clouds are drawn live
+    if (!t || t === 'crumble' || lv.cloudAt.has(y * lv.w + x) || lv.soloAt.has(y * lv.w + x)) continue;   // drawn live
     const same = (xx, yy) => kindAt(xx, yy) === t || (t !== 'oneway' && t !== 'spikes' && kindAt(xx, yy) === -1 && yy >= 0 && yy < lv.h);
     const mask = (same(x, y - 1) ? 1 : 0) | (same(x + 1, y) ? 2 : 0) | (same(x, y + 1) ? 4 : 0) | (same(x - 1, y) ? 8 : 0);
     // draw into its own strip and, near an edge, the neighbour (tile art may overhang a little)
@@ -812,6 +812,8 @@ function frame(now) {
     if (gone || shake) safe(art.drawProp, ctx, 'crumble', cr.x, cr.y, TILE, TILE, { shake, gone }, lv.theme, t);
   });
 
+  if (st.players.length === 1) for (const i of lv.soloAt)   // ledges only a lone player gets
+    safe(art.drawTile, ctx, 'oneway', (i % lv.w) * TILE, Math.floor(i / lv.w) * TILE, 0, lv.theme, t);
   lv.clouds.forEach((c, i) => {
     const v = s.clouds ? s.clouds[i] : 1;
     safe(art.drawProp, ctx, 'cloud', c.x, c.y, TILE, TILE, { solid: Math.abs(v), warn: v < 0 ? 1 : 0 }, lv.theme, t);

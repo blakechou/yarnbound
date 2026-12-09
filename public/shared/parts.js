@@ -37,7 +37,7 @@ function context() {
     b: grid(), x: 0, F: START_F, H,
     nextPlate: 0, nextDoor: 0,
     doors: {}, latch: [], weights: {}, timers: {}, movers: [], cutters: [], winds: [], routes: [],
-    scissorCells: [], keys: [], locks: 0,
+    scissorCells: [], keys: [], locks: 0, team: [],
     keyAt(x, y) { k.keys.push([x, y]); },
     plate() { if (k.nextPlate >= PLATES.length) throw new Error('too many plates'); return PLATES[k.nextPlate++]; },
     door() { if (k.nextDoor >= DOORS.length) throw new Error('too many doors'); return DOORS[k.nextDoor++]; },
@@ -407,6 +407,45 @@ export const P = {
       k.x += 14;
     };
   },
+  // ---- teamwork ----
+  // a key hanging under the cliff edge over a spike pit with glossy walls: one critter grabs
+  // the edge, the other is lowered on the yarn to fetch it, then climbs the yarn back up.
+  // Alone, little ledges (there only for a lone player) lead down and back out.
+  rappelKey(depth = 2) {
+    return k => {
+      const x = k.x, F = k.F;
+      k.ground(x, x + 4, F);
+      k.pit(x + 5, x + 7);
+      k.ground(x + 8, x + 13, F);
+      k.b.rect(x + 4, F + 1, x + 4, H - 3, '|'); k.b.rect(x + 8, F + 1, x + 8, H - 3, '|');
+      k.b.set(x + 5, F + depth, '*'); k.keyAt(x + 5, F + depth);
+      k.b.rect(x + 5, F + depth + 1, x + 6, F + depth + 1, ':');
+      k.b.set(x + 7, F + 1, ':');
+      k.route(['jump', [x + 3, F], [x + 5, x + 6, F + depth + 1], 1]);
+      k.route(['jump', [x + 5, F + depth + 1], [x + 7, x + 7, F + 1], 1]);
+      k.route(['jump', [x + 7, F + 1], [x + 8, x + 13, F], 1]);
+      k.route(['jump', [x + 3, F], [x + 8, x + 13, F], 1]);
+      k.team.push({ type: 'rappel', edge: [x + 4, F], key: [x + 5, F + depth], far: [x + 8, x + 13, F] });
+      k.x += 14;
+    };
+  },
+  // a key in a little cage in a block: the cage door is open only while someone stands on the
+  // plate (alone: a moment longer). Let go too soon and your friend is shut in.
+  cageKey() {
+    return k => {
+      const x = k.x, F = k.F, p = k.plate(), d = k.door();
+      k.ground(x, x + 12, F);
+      k.b.set(x + 4, F - 1, p);
+      k.b.rect(x + 6, F - 2, x + 8, F - 2); k.b.set(x + 8, F - 1, '#');
+      k.b.set(x + 6, F - 1, d); k.doors[d] = p;
+      k.b.set(x + 7, F - 1, '*'); k.keyAt(x + 7, F - 1);
+      k.route(['walk', [x + 1, F], [x + 7, x + 7, F], 1]);
+      k.route(['jump', [x + 3, F], [x + 6, x + 8, F - 2], 1]);
+      k.route(['walk', [x + 7, F - 2], [x + 9, x + 12, F], 1]);
+      k.team.push({ type: 'cage', plate: [x + 4, F], key: [x + 7, F - 1], door: [x + 6, F - 1] });
+      k.x += 13;
+    };
+  },
   // a locked door across the path (needs a key found earlier)
   lock() {
     return k => {
@@ -447,6 +486,7 @@ export function compose({ name, theme, hint, parts, needles, scissorPeriod, belt
     map: k.b.map(k.x),
     routes: k.routes,
     keys: k.keys,
+    team: k.team,
   };
   if (k.keys.length < k.locks) throw new Error(`${name}: ${k.locks} locks but ${k.keys.length} keys`);
   if (Object.keys(k.doors).length) def.doors = k.doors;

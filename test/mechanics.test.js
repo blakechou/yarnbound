@@ -256,7 +256,7 @@ test('clouds come and go; gusts blow on a cycle', () => {
   assert.deepEqual(seen, { cloudOn: true, cloudOff: true, gustOn: true, gustOff: true });
 });
 
-test('a knocked-out carrier drops the key where they last stood; a full reset sends it home', () => {
+test('a knocked-out carrier loses the key: it goes back where it was found', () => {
   const g = new Game({ name: 'k', map: ['............', '.S.*........', '############'] });
   const a = g.addPlayer(1, 'a', 0), b = g.addPlayer(2, 'b', 1);
   run(g, 40, { 1: { r: true }, 2: { r: true } });
@@ -266,7 +266,7 @@ test('a knocked-out carrier drops the key where they last stood; a full reset se
   run(g, 10);
   g.knockOut(carrier);
   assert.equal(key.holder, null);
-  assert.ok(Math.abs(key.x - carrier.x) < TILE, 'dropped by the body');
+  assert.equal(key.x, key.hx, 'back home');
   for (const p of g.players) if (!p.dead) g.knockOut(p);
   g.checkHazards();
   for (let i = 0; i < 80 && g.phase === 'dead'; i++) g.step();
@@ -290,4 +290,23 @@ test('cloud waves run the way you travel: the left clouds come and go first', ()
   // the left one vanishes first, the right one a little later (well under half a cycle)
   const d = ((off.R - off.L) + 192) % 192;
   assert.ok(d > 0 && d < 96, JSON.stringify(off));
+});
+
+test('solo-only ledges exist only for a lone player', () => {
+  const g = new Game({ name: 's', map: ['......', '.S....', '##::##', '......'] });
+  g.addPlayer(1, 'a', 0); g.step();
+  const i = 2 * g.lv.w + 2;
+  assert.equal(g.lv.tiles[i], 2);
+  g.addPlayer(2, 'b', 1); g.step();
+  assert.equal(g.lv.tiles[i], 0);
+});
+
+test('alone, a plate-held door stays open a moment after stepping off', () => {
+  const g = new Game({ name: 'd', map: ['.....A..', '.Sa..A..', '########'] });
+  const p = g.addPlayer(1, 'a', 0);
+  const plate = g.lv.buttons[0]; p.x = plate.x; run(g, 20);
+  const d = g.lv.doors[0]; assert.ok(d.open > 0.9);
+  p.x = 3 * TILE + 5; run(g, 60);
+  assert.ok(d.open > 0.9, 'still open 1 s later');
+  run(g, 120); assert.ok(d.open < 0.1, 'shut after the grace');
 });

@@ -1,0 +1,78 @@
+// Team moves: two critters on one strand of yarn really can do them (and one alone can't
+// take the shortcut). Every team section in every level is played here.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Game, TILE } from '../public/shared/sim.js';
+import { LEVELS } from '../public/shared/levels.js';
+import { P, compose } from '../public/shared/parts.js';
+
+function pair(def) {
+  const g = new Game(def, 0);
+  const a = g.addPlayer(1, 'a', 0), b = g.addPlayer(2, 'b', 1);
+  g.lv.scissors = []; g.lv.needles = []; g.lv.rise = null; g.dyeY = null;
+  for (const c of g.lv.clouds) c.onFrac = 2;
+  for (const wz of g.lv.winds) wz.period = 0;
+  return { g, a, b };
+}
+const stand = (p, tx, top) => { p.x = tx * TILE + 5; p.y = top * TILE - 26 - 0.01; p.vx = p.vy = 0; p.anchor = null; };
+function play(g, frames, inputs, until) {
+  for (let f = 0; f < frames; f++) {
+    for (const [id, fn] of Object.entries(inputs)) g.setInput(Number(id), fn(f));
+    g.step();
+    if (until && until()) return true;
+  }
+  return false;
+}
+
+// A grabs the edge; B walks off, is lowered, grabs the key, climbs the yarn; A walks back.
+export function rappel(def, t) {
+  const [ex, F] = t.edge;
+  for (const climb of [40, 70, 100]) for (const back of [60, 120]) {
+    const { g, a, b } = pair(def);
+    stand(a, ex, F); stand(b, ex - 1, F);
+    play(g, 5, { 1: () => ({ g: true }), 2: () => ({}) });
+    const got = play(g, 200, { 1: () => ({ g: true }), 2: f => ({ r: f < 30, u: false }) }, () => b.keys > 0);
+    if (!got || b.dead) continue;
+    // B climbs to the top of the yarn and jumps off it onto the edge, A still holding on
+    play(g, climb, { 1: () => ({ g: true }), 2: () => ({ u: true }) });
+    const up = play(g, back + 60, { 1: () => ({ g: true }), 2: f => ({ j: f < 14, l: f > 6 }) },
+      () => !b.dead && b.keys > 0 && b.onGround && b.y + 26 <= F * TILE + 1);
+    if (up && !a.dead && !b.dead) return true;
+  }
+  return false;
+}
+// A holds the plate; B walks into the cage, takes the key and comes back out.
+export function cage(def, t) {
+  const { g, a, b } = pair(def);
+  const [px, F] = t.plate;
+  stand(a, px, F); stand(b, px + 1, F);
+  const got = play(g, 120, { 1: () => ({}), 2: () => ({ r: true }) }, () => b.keys > 0);
+  if (!got) return false;
+  return play(g, 120, { 1: () => ({}), 2: () => ({ l: true }) }, () => b.x < t.door[0] * TILE - 26) && !b.dead;
+}
+const RUN = { rappel, cage };
+
+test('the test level: rappel and cage work for two', () => {
+  const def = compose({ name: 'team', theme: 'yarnroom', parts: [P.start(), P.rappelKey(), P.cageKey(), P.lock(), P.goal()] });
+  for (const t of def.team) assert.ok(RUN[t.type](def, t), t.type);
+});
+
+test('two players cannot jump down for the rappel key and climb out alone', () => {
+  const def = compose({ name: 'team', theme: 'yarnroom', parts: [P.start(), P.rappelKey(), P.goal()] });
+  const t = def.team[0];
+  const { g, a, b } = pair(def);
+  // A is far away (yarn slack ignored by sending A along); B jumps off the edge in every way
+  let escaped = false;
+  for (const jf of [0, 5, 10]) for (const hold of [0, 1]) {
+    const { g, a, b } = pair(def);
+    stand(b, t.edge[0], t.edge[1]); stand(a, t.edge[0] - 3, t.edge[1]);
+    play(g, 200, { 1: () => ({ r: true, j: true }), 2: f => ({ r: true, j: f >= jf && f < jf + 12, g: !!hold && f > 20, u: true }) });
+    if (b.keys > 0 && !b.dead) escaped = true;
+  }
+  assert.equal(escaped, false);
+  void g; void a; void b;
+});
+
+LEVELS.forEach((def, li) => (def.team || []).forEach((t, i) => {
+  test(`${li + 1} ${def.name}: team ${t.type} #${i}`, () => assert.ok(RUN[t.type](def, t)));
+}));
