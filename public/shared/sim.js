@@ -138,7 +138,12 @@ export function parseLevel(def) {
       latch: !!(def.latch && def.latch.includes(d.id)), latched: false,
       timer: (def.timers && def.timers[d.id]) || 0, holdLeft: 0 };
   });
-  for (const b of lv.buttons) { b.need = (def.weights && def.weights[b.id]) || 1; b.count = 0; }
+  for (const b of lv.buttons) {
+    b.need = (def.weights && def.weights[b.id]) || 1; b.count = 0;
+    // plates only for a team (2+) or only for someone playing alone
+    if (def.teamPlates && def.teamPlates.includes(b.id)) b.only = 'team';
+    if (def.soloPlates && def.soloPlates.includes(b.id)) b.only = 'solo';
+  }
   if (goalMinX !== Infinity) {
     lv.goal = { x: goalMinX * TILE, y: goalMinY * TILE,
       w: (goalMaxX - goalMinX + 1) * TILE, h: (goalMaxY - goalMinY + 1) * TILE };
@@ -757,7 +762,8 @@ export class Game {
     // buttons
     for (const b of lv.buttons) {
       const was = b.pressed;
-      b.count = this.players.filter(p => b.mount ? rectsOverlap(p.x, p.y, PW, PH, b.x, b.y, b.w, b.h)
+      const off = b.only && (b.only === 'solo') !== (this.players.length === 1);
+      b.count = off ? 0 : this.players.filter(p => b.mount ? rectsOverlap(p.x, p.y, PW, PH, b.x, b.y, b.w, b.h)
         : rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4)).length;
       b.pressed = b.count >= this.needOf(b);
       if (b.pressed && !was) this.emit('button', b);

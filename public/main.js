@@ -822,7 +822,8 @@ function frame(now) {
   });
   lv.balloons.forEach((b, i) => safe(art.drawProp, ctx, 'balloonStand', b.x, b.y, b.w, b.h,
     { ready: s.balloons ? s.balloons[i] : 1 }, lv.theme, t));
-  lv.buttons.forEach((b, i) => safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, {
+  const alone = st.players.length === 1;
+  lv.buttons.forEach((b, i) => (b.only && (b.only === 'solo') !== alone) || safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, {
     mount: b.mount || 'floor', pressed: !!s.buttons[i], id: L.buttonInfo[i].label, ...L.buttonInfo[i],
     need: (s.needs && s.needs[i]) || b.need || 1, count: (s.counts && s.counts[i]) || 0,
   }, lv.theme, t));

@@ -36,7 +36,7 @@ function context(H = H0) {
     b: grid(H), x: 0, F: H - 8, H,
     nextPlate: 0, nextDoor: 0,
     doors: {}, latch: [], weights: {}, timers: {}, movers: [], cutters: [], winds: [], routes: [],
-    scissorCells: [], keys: [], locks: 0, team: [], mounts: {},
+    scissorCells: [], keys: [], locks: 0, team: [], mounts: {}, teamPlates: [], soloPlates: [],
     keyAt(x, y) { k.keys.push([x, y]); },
     plate() { if (k.nextPlate >= PLATES.length) throw new Error('too many plates'); return PLATES[k.nextPlate++]; },
     door() { if (k.nextDoor >= DOORS.length) throw new Error('too many doors'); return DOORS[k.nextDoor++]; },
@@ -561,21 +561,50 @@ export const P = {
       k.x += 15;
     };
   },
-  // a key in a little cage in a block: the cage door is open only while someone stands on the
-  // plate (alone: a moment longer). Let go too soon and your friend is shut in.
+  // a key in a little cage: its door is open only while someone stands on the plate by it, and
+  // that plate works only for a team (one holds it, the other goes in). Alone, the plate far
+  // back opens it for a moment: sprint over the spikes, grab the key, get out before it shuts.
   cageKey() {
     return k => {
-      const x = k.x, F = k.F, p = k.plate(), d = k.door();
-      k.ground(x, x + 12, F);
-      k.b.set(x + 4, F - 1, p);
-      k.b.rect(x + 6, F - 2, x + 8, F - 2); k.b.set(x + 8, F - 1, '#');
-      k.b.set(x + 6, F - 1, d); k.doors[d] = p;
-      k.b.set(x + 7, F - 1, '*'); k.keyAt(x + 7, F - 1);
-      k.route(['walk', [x + 1, F], [x + 7, x + 7, F], 1]);
-      k.route(['jump', [x + 3, F], [x + 6, x + 8, F - 2], 1]);
-      k.route(['walk', [x + 7, F - 2], [x + 9, x + 12, F], 1]);
-      k.team.push({ type: 'cage', plate: [x + 4, F], key: [x + 7, F - 1], door: [x + 6, F - 1] });
-      k.x += 13;
+      const x = k.x, F = k.F, p = k.plate(), q = k.plate(), d = k.door();
+      k.ground(x, x + 2, F);
+      k.pit(x + 3, x + 5);
+      k.ground(x + 6, x + 15, F);
+      k.b.set(x, F - 1, q); k.soloPlates.push(q);
+      k.b.set(x + 8, F - 1, p); k.teamPlates.push(p);
+      k.b.rect(x + 10, F - 2, x + 12, F - 2); k.b.set(x + 12, F - 1, '#');
+      k.b.set(x + 10, F - 1, d); k.doors[d] = `${p}|${q}`;
+      k.b.set(x + 11, F - 1, '*'); k.keyAt(x + 11, F - 1);
+      k.route(['jump', [x + 2, F], [x + 6, x + 9, F], 1]);
+      k.route(['walk', [x + 6, F], [x + 11, x + 11, F], 1]);
+      k.route(['jump', [x + 9, F], [x + 10, x + 12, F - 2], 1]);
+      k.route(['walk', [x + 11, F - 2], [x + 13, x + 15, F], 1]);
+      k.team.push({ type: 'cage', plate: [x + 8, F], key: [x + 11, F - 1], door: [x + 10, F - 1], solo: [x, F] });
+      k.x += 16;
+    };
+  },
+  // a floating platform over a spike pit, the key hanging in the air under it: one stands at
+  // the platform's edge and holds on, the other jumps off and swings in under it on the yarn.
+  // Alone, little ledges in the pit.
+  hangKey() {
+    return k => {
+      const x = k.x, F = k.F;
+      k.ground(x, x + 4, F);
+      k.pit(x + 5, x + 15);
+      k.b.rect(x + 7, F, x + 13, F);
+      k.ground(x + 16, x + 20, F);
+      k.b.rect(x + 4, F + 1, x + 4, k.H - 3, '|'); k.b.rect(x + 16, F + 1, x + 16, k.H - 3, '|');
+      k.b.set(x + 11, F + 2, '*'); k.keyAt(x + 11, F + 2);
+      k.b.rect(x + 10, F + 3, x + 15, F + 3, ':');
+      k.b.set(x + 15, F + 1, ':');
+      k.route(['jump', [x + 4, F], [x + 7, x + 13, F], 1]);
+      k.route(['walk', [x + 13, F], [x + 15, x + 15, F + 1], 1]);
+      k.route(['walk', [x + 15, F + 1], [x + 10, x + 14, F + 3], -1]);
+      k.route(['jump', [x + 14, F + 3], [x + 15, x + 15, F + 1], 1]);
+      k.route(['jump', [x + 15, F + 1], [x + 16, x + 20, F], 1]);
+      k.route(['jump', [x + 13, F], [x + 16, x + 20, F], 1]);
+      k.team.push({ type: 'swing', edge: [x + 13, F], key: [x + 11, F + 2], far: [x + 16, x + 20, F] });
+      k.x += 21;
     };
   },
   // a locked door across the path (needs a key found earlier)
@@ -633,5 +662,7 @@ export function compose({ name, theme, hint, parts, needles, scissorPeriod, belt
   if (beltSpeed) def.beltSpeed = beltSpeed;
   if (clouds) def.clouds = clouds;
   if (Object.keys(k.mounts).length) def.mounts = k.mounts;
+  if (k.teamPlates.length) def.teamPlates = k.teamPlates;
+  if (k.soloPlates.length) def.soloPlates = k.soloPlates;
   return def;
 }

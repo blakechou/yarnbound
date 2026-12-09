@@ -93,6 +93,28 @@ export function swing(def, t) {
   }
   return false;
 }
+// alone: the plate by the cage does nothing; from the far plate, sprint over the spikes,
+// grab the key and get back out before the door shuts
+export function soloCage(def, t) {
+  const solo = () => { const g = new Game(def, 0); const p = g.addPlayer(1, 'a', 0);
+    g.lv.scissors = []; g.lv.needles = []; g.lv.rise = null; g.dyeY = null; return { g, p }; };
+  const door = g => g.lv.doors.find(d => d.x === t.door[0] * TILE && d.y === t.door[1] * TILE);
+  { // the team plate is dead weight alone
+    const { g, p } = solo(); stand(p, t.plate[0], t.plate[1]);
+    play(g, 60, { 1: () => ({}) });
+    if (door(g).open > 0) return false;
+  }
+  for (const jx of [0.4, 0.7, 1.0]) {
+    const { g, p } = solo(); stand(p, t.solo[0], t.solo[1]);
+    play(g, 3, { 1: () => ({}) });
+    const got = play(g, 200, { 1: () => { const x = (p.x + 11) / TILE - t.solo[0]; return { r: true, j: x > 1.5 + jx && x < 2.5 + jx }; } }, () => p.keys > 0);
+    if (!got) continue;
+    const out = play(g, 200, { 1: () => ({ l: true }) }, () => p.x + 22 < t.door[0] * TILE - 2);
+    play(g, 200, { 1: () => ({}) });
+    if (out && !p.dead && p.keys > 0 && door(g).open === 0) return true;
+  }
+  return false;
+}
 const RUN = { rappel, cage, balloonPress, swing };
 
 test('the test level: rappel and cage work for two', () => {
@@ -125,6 +147,25 @@ test('two players cannot jump down for the rappel key and climb out alone', () =
 LEVELS.forEach((def, li) => (def.team || []).forEach((t, i) => {
   test(`${li + 1} ${def.name}: team ${t.type} #${i}`, () => assert.ok(RUN[t.type](def, t)));
 }));
+LEVELS.forEach((def, li) => (def.team || []).forEach((t, i) => {
+  if (t.type === 'cage') test(`${li + 1} ${def.name}: cage alone #${i}`, () => assert.ok(soloCage(def, t)));
+}));
+
+test('the hanging key under a floating platform: two can, nobody alone without the ledges', () => {
+  const def = compose({ name: 'team', theme: 'yarnroom', parts: [P.start(), P.hangKey(), P.cageKey(), P.goal()] });
+  const [hang, cg] = def.team;
+  assert.ok(RUN.swing(def, hang));
+  assert.ok(RUN.cage(def, cg));
+  assert.ok(soloCage(def, cg));
+  let escaped = false;
+  for (const run of [10, 20, 30]) {
+    const { g, a, b } = pair(def);
+    stand(a, hang.edge[0] - 1, hang.edge[1]); stand(b, hang.edge[0], hang.edge[1]);
+    play(g, 300, { 1: f => ({ r: f < run + 10 }), 2: f => ({ r: f < run, l: f >= run, u: true }) });
+    if (b.keys > 0 && !b.dead && !a.dead) escaped = true;
+  }
+  assert.equal(escaped, false);
+});
 
 test('the swing key needs someone holding the edge', () => {
   const def = compose({ name: 'team', theme: 'yarnroom', parts: [P.start(), P.swingKey(3), P.goal()] });
