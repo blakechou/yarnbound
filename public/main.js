@@ -3,6 +3,7 @@ import * as art from './art.js';
 import * as audio from './audio.js';
 import { hostRoom, joinRoom, cleanCode } from './net.js';
 import { parseLevel, TILE, T_SOLID, T_ONEWAY, T_SPIKES, DT } from './shared/sim.js';
+import { EMOTES } from './shared/emotes.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('game');
@@ -43,6 +44,8 @@ function show(name) {
   for (const id of ['menu', 'lobby']) $(id).classList.toggle('hidden', id !== name);
   $('hud').classList.toggle('hidden', name !== 'game');
   document.body.classList.toggle('in-game', name === 'game');
+  $('btn-emote').classList.toggle('hidden', name !== 'game');
+  if (name !== 'game') $('emote-palette').classList.add('hidden');
   if (name !== 'game') setPaused(false);
   updateTouchUI();
   if (name === 'game' && S.touch && innerHeight > innerWidth) toast('把手機橫過來玩比較好操作 📱↔', 3500);
@@ -302,7 +305,7 @@ function onMessage(m) {
       safe(audio.playMusic, 'victory');
       toast(`全部過關！總共失誤 ${m.deaths} 次`, 6000);
       break;
-    case 'emote': S.emotes.set(m.id, { e: m.e, until: performance.now() + 2000 }); break;
+    case 'emote': S.emotes.set(m.id, { e: m.e, until: performance.now() + 2400 }); safe(audio.sfx, 'click', { volume: 0.4 }); break;
     case 'pong': S.rtt = Math.round(performance.now() - m.ts); send({ t: 'rtt', ms: S.rtt }); break;
   }
 }
@@ -338,7 +341,7 @@ function hearing(e) {
 
 const LINK_COLORS = ['#e8604c', '#3a8fd9', '#e9b52c', '#8a5cd1', '#2fa37a', '#e46fb0', '#6b7a8f', '#c77a2e'];
 function doorLabels(lv) {
-  const order = lv.doors.map((d, i) => i).sort((a, b) => lv.doors[a].x - lv.doors[b].x || lv.doors[a].y - lv.doors[b].y);
+  const order = lv.doors.map((d, i) => i).filter(i => !lv.doors[i].lock).sort((a, b) => lv.doors[a].x - lv.doors[b].x || lv.doors[a].y - lv.doors[b].y);
   const doorInfo = [];
   order.forEach((di, k) => {
     const d = lv.doors[di];
@@ -375,7 +378,14 @@ function onGameEvent(e) {
     case 'timer': safe(audio.sfx, 'timer', { volume: 0.7 }); break;
     case 'needles': { const v = hearing(e); if (v) safe(audio.sfx, 'needles', { ...v, volume: v.volume * 0.6 }); break; }
     case 'checkpoint': safe(audio.sfx, 'checkpoint'); safe(art.spawnEffect, 'spark', e.x, e.y); toast('存檔點！'); break;
-    case 'death': safe(audio.sfx, 'death'); safe(art.spawnEffect, 'poof', e.x, e.y); break;
+    case 'death': safe(audio.sfx, 'death'); safe(art.spawnEffect, 'poof', e.x, e.y); toast('全員倒下…回到存檔點'); break;
+    case 'down':
+      safe(audio.sfx, 'down', near); safe(art.spawnEffect, 'poof', e.x, e.y + 8);
+      if (me) toast('你被打扁了！等隊友過來碰你一下就能復活'); break;
+    case 'revive': safe(audio.sfx, 'revive', near); safe(art.spawnEffect, 'spark', e.x, e.y); if (me) toast('復活了！'); break;
+    case 'key': safe(audio.sfx, 'key', near); safe(art.spawnEffect, 'spark', e.x, e.y); toast(me ? '拿到鑰匙了！帶去開鎖住的門' : '有人拿到鑰匙了！'); break;
+    case 'unlock': safe(audio.sfx, 'unlock'); safe(art.spawnEffect, 'confetti', e.x, e.y); toast('門打開了！'); break;
+    case 'gust': { const v = hearing(e); if (v) safe(audio.sfx, 'gust', { ...v, volume: v.volume * 0.7 }); break; }
     case 'respawn': safe(audio.sfx, 'respawn'); S.ropes = []; break;
     case 'win':
       safe(audio.sfx, 'win');
@@ -398,7 +408,7 @@ window.addEventListener('keydown', e => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
   if (S.screen === 'game') {
     if (e.code === 'Escape') { setPaused(!S.paused); e.preventDefault(); return; }
-    if (/^Digit[1-4]$/.test(e.code)) send({ t: 'emote', e: ['❤️', '👍', '❗', '😂'][Number(e.code[5]) - 1] });
+    if (/^Digit[1-8]$/.test(e.code)) send({ t: 'emote', e: EMOTES[Number(e.code[5]) - 1].e });
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   }
   keys.add(e.code);
@@ -407,6 +417,19 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
+
+// ---------------------------------------------------------------------------
+// Emote palette (😀 button; keys 1–8 send directly)
+
+for (const [i, em] of EMOTES.entries()) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'emote-pick'; b.title = `${em.name}（${i + 1}）`;
+  b.innerHTML = `<span>${em.e}</span><small>${em.name}</small>`;
+  b.onclick = () => { send({ t: 'emote', e: em.e }); $('emote-palette').classList.add('hidden'); };
+  $('emote-palette').append(b);
+}
+function toggleEmotes() { $('emote-palette').classList.toggle('hidden'); }
+$('btn-emote').onclick = e => { e.currentTarget.blur(); toggleEmotes(); };
 
 // ---------------------------------------------------------------------------
 // Input: touch (on-screen joystick + buttons for phones and tablets)
@@ -472,7 +495,7 @@ $('touch').addEventListener('pointerdown', e => {
   const k = e.target.closest('.tbtn') && e.target.closest('.tbtn').dataset.k;
   if (!k) return;
   if (k === 'pause') { setPaused(true); return; }
-  if (k === 'emote') { send({ t: 'emote', e: '❤️' }); return; }
+  if (k === 'emote') { toggleEmotes(); return; }
   if (k === 'j') touchJumpTap = true;
   btnPointers.set(e.pointerId, k);
   refreshButtons();
@@ -546,7 +569,7 @@ function sampleState(now) {
     const kk = jump ? 1 : k;
     return {
       id: pb[0], x: lerp(pa[1], pb[1], kk), y: lerp(pa[2], pb[2], kk), vx: pb[3], vy: pb[4],
-      facing: pb[5], state: pb[6], w: 22, h: 26, char: info.char, name: info.name, isMe: pb[0] === S.myId,
+      facing: pb[5], state: pb[6], hasKey: pb[7] > 0, w: 22, h: 26, char: info.char, name: info.name, isMe: pb[0] === S.myId,
     };
   });
   return {
@@ -653,7 +676,7 @@ function buildTileCache() {
   };
   for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
     const t = kindAt(x, y);
-    if (!t || t === 'crumble') continue;   // paper blocks are drawn live
+    if (!t || t === 'crumble' || lv.cloudAt.has(y * lv.w + x)) continue;   // paper blocks and clouds are drawn live
     const same = (xx, yy) => kindAt(xx, yy) === t || (t !== 'oneway' && t !== 'spikes' && kindAt(xx, yy) === -1 && yy >= 0 && yy < lv.h);
     const mask = (same(x, y - 1) ? 1 : 0) | (same(x + 1, y) ? 2 : 0) | (same(x, y + 1) ? 4 : 0) | (same(x - 1, y) ? 8 : 0);
     // draw into its own strip and, near an edge, the neighbour (tile art may overhang a little)
@@ -765,8 +788,14 @@ function frame(now) {
     safe(art.drawProp, ctx, 'checkpoint', c.x, c.y, c.w, c.h, { active: i <= s.cp }, lv.theme, t);
   });
   lv.hooks.forEach((h, i) => safe(art.drawProp, ctx, 'hook', h.x, h.y, h.w, h.h, { used: !!s.hooks[i] }, lv.theme, t));
-  lv.doors.forEach((d, i) => safe(art.drawProp, ctx, 'door', d.x, d.y, d.w, d.h,
-    { open: s.doors[i] || 0, id: L.doorInfo[i].label, ...L.doorInfo[i], timer: (s.timers && s.timers[i]) || 0 }, lv.theme, t));
+  lv.doors.forEach((d, i) => d.lock
+    ? safe(art.drawProp, ctx, 'lock', d.x, d.y, d.w, d.h, { open: s.doors[i] || 0 }, lv.theme, t)
+    : safe(art.drawProp, ctx, 'door', d.x, d.y, d.w, d.h,
+      { open: s.doors[i] || 0, id: L.doorInfo[i].label, ...L.doorInfo[i], timer: (s.timers && s.timers[i]) || 0 }, lv.theme, t));
+  lv.keys.forEach((k, i) => {
+    const at = s.keys ? s.keys[i] : [k.x, k.y];
+    if (at) safe(art.drawProp, ctx, 'key', at[0], at[1], k.w, k.h, {}, lv.theme, t);
+  });
 
   for (const st of L.tileCache) ctx.drawImage(st.cv, st.x, 0);
 
@@ -781,6 +810,10 @@ function frame(now) {
     if (gone || shake) safe(art.drawProp, ctx, 'crumble', cr.x, cr.y, TILE, TILE, { shake, gone }, lv.theme, t);
   });
 
+  lv.clouds.forEach((c, i) => {
+    const v = s.clouds ? s.clouds[i] : 1;
+    safe(art.drawProp, ctx, 'cloud', c.x, c.y, TILE, TILE, { solid: Math.abs(v), warn: v < 0 ? 1 : 0 }, lv.theme, t);
+  });
   lv.buttons.forEach((b, i) => safe(art.drawProp, ctx, 'button', b.x, b.y, b.w, b.h, {
     pressed: !!s.buttons[i], id: L.buttonInfo[i].label, ...L.buttonInfo[i],
     need: (s.needs && s.needs[i]) || b.need || 1, count: (s.counts && s.counts[i]) || 0,
@@ -802,7 +835,11 @@ function frame(now) {
     const pos = st.cutters[i] || [sc.x, sc.y];
     safe(art.drawProp, ctx, 'scissors', pos[0], pos[1], sc.w, sc.h, { open: k === -1 ? 0 : k, deadly: k === -1 }, lv.theme, t);
   });
-  lv.winds.forEach(wz => safe(art.drawProp, ctx, 'wind', wz.x, wz.y, wz.w, wz.h, { fx: wz.fx, fy: wz.fy }, lv.theme, t));
+  lv.winds.forEach((wz, i) => {
+    const g = s.winds ? s.winds[i] : 1;
+    safe(art.drawProp, ctx, 'wind', wz.x, wz.y, wz.w, wz.h,
+      { fx: wz.fx, fy: wz.fy, on: Array.isArray(g) ? g[0] : 1, warn: Array.isArray(g) ? g[1] : 0 }, lv.theme, t);
+  });
   if (s.dye != null) safe(art.drawDye, ctx, s.dye, lv.w * TILE, lv.h * TILE, lv.theme, t);
 
   // yarn behind the critters
@@ -814,12 +851,20 @@ function frame(now) {
   safe(art.drawEffects, ctx, dt, t);
 
   // emotes
-  ctx.textAlign = 'center';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.font = '22px system-ui, sans-serif';
   for (const p of st.players) {
     const em = S.emotes.get(p.id);
-    if (em && em.until > now) ctx.fillText(em.e, p.x + 11, p.y - 30 - 6 * Math.sin((em.until - now) / 120));
+    if (!em || em.until <= now) continue;
+    const pop = Math.min(1, (2400 - (em.until - now)) / 120), bx = p.x + 11, by = p.y - 44 - 3 * Math.sin((em.until - now) / 140);
+    ctx.save(); ctx.translate(bx, by); ctx.scale(pop, pop);
+    ctx.fillStyle = 'rgba(255, 250, 235, 0.95)'; ctx.strokeStyle = '#3a303e'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.moveTo(-5, 15); ctx.lineTo(0, 24); ctx.lineTo(5, 15);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#000'; ctx.fillText(em.e, 0, 1);
+    ctx.restore();
   }
+  ctx.textBaseline = 'alphabetic';
 
   // dead overlay
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

@@ -12,6 +12,9 @@ function fresh(li) {
   g.lv.scissors = []; g.lv.needles = []; g.lv.rise = null; g.dyeY = null;
   // section-built levels: gates are checked by the co-op guards below, so walk through them here
   if (LEVELS[li].routes) for (const d of g.lv.doors) { d.latched = true; d.latch = true; d.open = 1; }
+  // clouds and gusts are timing puzzles: here the clouds always stay and the gusts always blow
+  for (const c of g.lv.clouds) c.onFrac = 2;
+  for (const wz of g.lv.winds) wz.period = 0;
   return { g, p };
 }
 function hookAt(g, tx, ty) { return g.lv.hooks.find(h => h.x === tx * TILE && h.y === ty * TILE); }
@@ -251,4 +254,19 @@ test('tower walls are glossy (no climbing the sides to the top)', () => {
     for (let y = 0; y < lv.h; y++) for (const x of [0, 1, lv.w - 2, lv.w - 1])
       assert.equal(lv.slick[y * lv.w + x], 1, `L${li + 1} wall (${x},${y})`);
   }
+});
+
+test('every level has a key lying on solid ground and a locked door before the goal', () => {
+  LEVELS.forEach((def, li) => {
+    const g = new Game(def, li);
+    const locks = g.lv.doors.filter(d => d.lock);
+    assert.ok(g.lv.keys.length >= 1, `${def.name}: no key`);
+    assert.ok(locks.length >= 1, `${def.name}: no lock`);
+    for (const k of g.lv.keys) {
+      const below = g.tileAt(k.x / TILE, k.y / TILE + 1);
+      assert.ok(below === 1 || below === 2, `${def.name}: key at ${k.x / TILE},${k.y / TILE} floats`);
+    }
+    const goal = g.lv.goal;
+    assert.ok(locks.some(d => d.x < goal.x && d.y + d.h >= goal.y + goal.h - 1), `${def.name}: the lock does not guard the goal`);
+  });
 });

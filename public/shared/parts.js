@@ -37,7 +37,8 @@ function context() {
     b: grid(), x: 0, F: START_F, H,
     nextPlate: 0, nextDoor: 0,
     doors: {}, latch: [], weights: {}, timers: {}, movers: [], cutters: [], winds: [], routes: [],
-    scissorCells: [],
+    scissorCells: [], keys: [], locks: 0,
+    keyAt(x, y) { k.keys.push([x, y]); },
     plate() { if (k.nextPlate >= PLATES.length) throw new Error('too many plates'); return PLATES[k.nextPlate++]; },
     door() { if (k.nextDoor >= DOORS.length) throw new Error('too many doors'); return DOORS[k.nextDoor++]; },
     ground(x0, x1, top) { k.b.rect(x0, top, x1, H - 1); },
@@ -110,13 +111,13 @@ export const P = {
     };
   },
   // one-way stepping stones over spikes
-  stones(heights = [1, -1]) {
+  stones(heights = [1, -1], tile = '=') {
     return k => {
       let from = [k.x - 1, k.F];
       k.pit(k.x, k.x + 4 * heights.length + 1);
       heights.forEach((dh, i) => {
         const x0 = k.x + 2 + 4 * i, top = k.F + dh;
-        k.b.rect(x0, top, x0 + 1, top, '=');
+        k.b.rect(x0, top, x0 + 1, top, tile);
         k.route(['jump', from, [x0, x0 + 1, top], 1]);
         from = [x0 + 1, top];
       });
@@ -336,18 +337,92 @@ export const P = {
       k.F = top; k.x = x + 13;
     };
   },
+  // ---- clouds and gusts (chapter 3) ----
+  // clouds that come and go, as stepping stones over a pit
+  clouds(heights = [0, 0, 0]) { return P.stones(heights, '~'); },
+  // a long cloud bridge over a pit: the clouds vanish in a wave, so keep up with it
+  cloudBridge(len) {
+    return k => {
+      k.pit(k.x, k.x + len - 1);
+      k.b.rect(k.x, k.F, k.x + len - 1, k.F, '~');
+      k.ground(k.x + len, k.x + len + 3, k.F);
+      k.route(['walk', [k.x - 2, k.F], [k.x + len, k.x + len + 3, k.F], 1]);
+      k.x += len + 4;
+    };
+  },
+  // a headwind that blows in gusts (wait for the lull, or hold on)
+  gusts(holes = 3, period = 2.8) {
+    return k => {
+      const n = k.winds.length;
+      P.headwind(holes)(k);
+      for (let i = n; i < k.winds.length; i++) Object.assign(k.winds[i], { period, on: 0.5, offset: (k.x % 7) / 7 });
+    };
+  },
+  // a tailwind that comes and goes: jump while it blows
+  gustJump() {
+    return k => {
+      const n = k.winds.length;
+      P.tailwind()(k);
+      for (let i = n; i < k.winds.length; i++) Object.assign(k.winds[i], { period: 3, on: 0.55 });
+    };
+  },
+  // an updraft that only lifts while it blows, landing on clouds at the top
+  gustLift(h) {
+    return k => {
+      const n = k.winds.length;
+      P.updraft(h)(k);
+      for (let i = n; i < k.winds.length; i++) Object.assign(k.winds[i], { period: 3.4, on: 0.6 });
+    };
+  },
+
+  // ---- keys and the locked door ----
+  // a key lying on the way (after something hard: whoever carries it must not fall)
+  key(n = 5) {
+    return k => { k.ground(k.x, k.x + n - 1, k.F); k.b.set(k.x + 2, k.F - 1, '*'); k.keyAt(k.x + 2, k.F - 1); k.x += n; };
+  },
+  // a key up on a little ledge h (≤ 2) over the path
+  keyHigh(h = 2) {
+    return k => {
+      const x = k.x;
+      k.ground(x, x + 9, k.F);
+      k.b.rect(x + 3, k.F - h, x + 5, k.F - h, '=');
+      k.b.set(x + 4, k.F - h - 1, '*'); k.keyAt(x + 4, k.F - h - 1);
+      k.route(['jump', [x + 1, k.F], [x + 3, x + 5, k.F - h], 1]);
+      k.route(['walk', [x + 5, k.F - h], [x + 7, x + 9, k.F], 1]);
+      k.x += 10;
+    };
+  },
+  // a key on top of a wall you climb (or get sprung) up to, then drop back down
+  keyTower(h = 4, spring = false) {
+    return k => {
+      const x = k.x, top = k.F - h;
+      k.ground(x, x + 4, k.F);
+      if (spring) k.b.set(x + 2, k.F - 1, 'J');
+      k.ground(x + 5, x + 8, top);
+      if (spring) k.b.rect(x + 5, top, x + 5, k.F - 1, '|');
+      k.b.set(x + 7, top - 1, '*'); k.keyAt(x + 7, top - 1);
+      k.ground(x + 9, x + 13, k.F);
+      k.route([spring ? 'jump' : 'climb', [x + (spring ? 0 : 2), k.F], [x + 5, x + 8, top], 1]);
+      k.route(['walk', [x + 7, top], [x + 9, x + 13, k.F], 1]);
+      k.x += 14;
+    };
+  },
+  // the goal, behind a locked door
   goal() {
     return k => {
       const x = k.x;
-      k.ground(x, x + 13, k.F);
-      k.b.rect(x + 5, k.F - 4, x + 10, k.F - 1, 'G');
-      k.x += 14;
+      k.ground(x, x + 15, k.F);
+      k.b.rect(x + 3, k.F - 6, x + 3, k.F - 1, '&'); k.b.rect(x + 3, 0, x + 3, k.F - 7);
+      k.locks++;
+      k.b.rect(x + 7, k.F - 4, x + 12, k.F - 1, 'G');
+      k.route(['walk', [x, k.F], [x + 4, x + 6, k.F], 1]);   // through the lock, up to the goal
+      k.x += 16;
     };
   },
 };
 
 // Build a level from sections.
-export function compose({ name, theme, hint, parts, needles, scissorPeriod, beltSpeed }) {
+export function compose({ name, theme, hint, parts, needles, scissorPeriod, beltSpeed, clouds }) {
   const k = context();
   for (const part of parts) {
     part(k);
@@ -360,7 +435,9 @@ export function compose({ name, theme, hint, parts, needles, scissorPeriod, belt
     name, theme, hint,
     map: k.b.map(k.x),
     routes: k.routes,
+    keys: k.keys,
   };
+  if (k.keys.length < k.locks) throw new Error(`${name}: ${k.locks} locks but ${k.keys.length} keys`);
   if (Object.keys(k.doors).length) def.doors = k.doors;
   if (k.latch.length) def.latch = k.latch;
   if (Object.keys(k.weights).length) def.weights = k.weights;
@@ -371,5 +448,6 @@ export function compose({ name, theme, hint, parts, needles, scissorPeriod, belt
   if (offsets.length) def.scissors = { period: scissorPeriod || 2.6, offsets };
   if (needles) def.needles = needles;
   if (beltSpeed) def.beltSpeed = beltSpeed;
+  if (clouds) def.clouds = clouds;
   return def;
 }

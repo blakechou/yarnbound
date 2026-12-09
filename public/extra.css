@@ -111,3 +111,24 @@ body.in-game.touch .mute-btn { right: calc(max(10px, env(safe-area-inset-right))
   #level-grid { grid-template-columns: repeat(2, 1fr); }
   .chapter-tab small { display: none; }
 }
+
+/* ---- emotes ---- */
+body.in-game .emote-btn { right: calc(max(10px, env(safe-area-inset-right)) + 58px); }
+body.in-game.touch .emote-btn { right: calc(max(10px, env(safe-area-inset-right)) + 120px); width: 52px; height: 52px; }
+#emote-palette {
+  position: absolute; z-index: 26; top: 116px; right: max(10px, env(safe-area-inset-right));
+  display: grid; grid-template-columns: repeat(4, 58px); gap: 6px; padding: 8px;
+  background: rgba(255, 246, 222, 0.96); border: 3px solid rgba(52, 45, 59, 0.75); border-radius: 14px;
+  box-shadow: 0 6px 0 rgba(30, 22, 34, 0.3);
+}
+#emote-palette.hidden { display: none; }
+.emote-pick { display: flex; flex-direction: column; align-items: center; padding: 4px 0; min-height: 0; min-width: 0;
+  border-radius: 10px; clip-path: none; touch-action: manipulation; }
+.emote-pick::before, .emote-pick::after { display: none !important; }
+.emote-pick span { font-size: 26px; line-height: 1.1; }
+.emote-pick small { font-size: 11px; font-weight: 800; }
+@media (max-height: 420px) {
+  body.in-game.touch .emote-btn { top: 52px; width: 46px; height: 46px; right: calc(max(10px, env(safe-area-inset-right)) + 108px); }
+  body.in-game.touch .mute-btn:not(.emote-btn) { right: calc(max(10px, env(safe-area-inset-right)) + 162px); }
+  #emote-palette { top: 104px; grid-template-columns: repeat(4, 50px); }
+}

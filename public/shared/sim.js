@@ -26,6 +26,11 @@ const REEL_BACK = 220;
 const HOOK_RANGE = 40;
 const MAX_WALL_HOPS = 2;     // climb-hops up a wall before you must land
 const DEATH_DELAY = 0.9;
+const REVIVE_GRACE = 1.2;
+const DOWN_MIN = 1.0;            // a knocked-out critter stays down at least this long        // seconds a revived critter can't be knocked out again
+const DOWN_WEIGHT = 0.35;        // a knocked-out critter is dragged: the yarn pulls the living back
+const DRAG_SPEED = 0.62;         // running speed while dragging a knocked-out neighbour
+const CLOUD_PERIOD = 3.2, CLOUD_ON = 0.62;   // vanishing clouds: cycle, fraction of it they are there
 const WIN_DELAY = 3.5;
 const DOOR_SPEED = 3;
 const CRUMBLE_DELAY = 0.55;     // seconds a fragile block shakes before it tears
@@ -52,6 +57,7 @@ export function parseLevel(def) {
     spawns: [], checkpoints: [], goal: null, buttons: [], doors: [], springs: [], hooks: [],
     movers: [], crumbles: [], crumbleAt: new Map(), scissors: [], winds: [], rise: null,
     slick: new Uint8Array(w * h), belt: new Int8Array(w * h), needles: [],
+    keys: [], clouds: [], cloudAt: new Set(),
   };
   const doorCells = {};
   let goalMinX = Infinity, goalMinY = Infinity, goalMaxX = -Infinity, goalMaxY = -Infinity;
@@ -72,6 +78,12 @@ export function parseLevel(def) {
         case '|': tiles[i] = T_SOLID; lv.slick[i] = 1; break;            // glossy: can't be grabbed
         case '<': tiles[i] = T_SOLID; lv.belt[i] = -1; break;            // conveyor belts
         case '>': tiles[i] = T_SOLID; lv.belt[i] = 1; break;
+        case '*': lv.keys.push({ x: x * TILE, y: y * TILE, hx: x * TILE, hy: y * TILE, w: TILE, h: TILE, holder: null, used: false }); break;
+        case '&': (doorCells['&'] ||= []).push({ x, y }); break;
+        case '~':   // a cloud: stand on it from above; it comes and goes on a cycle
+          tiles[i] = T_ONEWAY; lv.cloudAt.add(i);
+          lv.clouds.push({ i, x: x * TILE, y: y * TILE, tx: x, solid: 1, warn: 0 });
+          break;
         case '!': lv.needles.push({ x: x * TILE, y: y * TILE, tx: x, out: 0, deadly: false }); break;
         case 'x':
           tiles[i] = T_SOLID;
@@ -103,6 +115,9 @@ export function parseLevel(def) {
     }
   }
   lv.doors = lv.doors.map(d => {
+    // a locked door: opens for good when someone carrying a key touches it
+    if (d.id === '&') return { id: '&', lock: true, x: d.cx * TILE, y: d.cy * TILE, w: TILE, h: d.n * TILE, open: 0, needs: [],
+      latch: true, latched: false, timer: 0, holdLeft: 0 };
     // 'a|b' = a OR b, 'a+b' = a AND b  ->  [[a], [b]] / [[a, b]]
     const spec = (def.doors && def.doors[d.id]) || d.id.toLowerCase();
     // '!a' = while a is NOT pressed (stepping on a shuts it)
@@ -145,8 +160,15 @@ export function parseLevel(def) {
   }
   lv.beltSpeed = def.beltSpeed || BELT_SPEED;
   for (const wz of def.winds || []) {
+    // gusts: period (s), on (fraction of it blowing), offset (fraction); no period = always on
     lv.winds.push({ x: wz.x0 * TILE, y: wz.y0 * TILE, w: (wz.x1 - wz.x0 + 1) * TILE, h: (wz.y1 - wz.y0 + 1) * TILE,
-      fx: wz.fx || 0, fy: wz.fy || 0 });
+      fx: wz.fx || 0, fy: wz.fy || 0, period: wz.period || 0, onFrac: wz.on || 0.5, offset: wz.offset || 0,
+      active: true, on: 1, warn: 0 });
+  }
+  const cd = def.clouds || {};
+  for (const c of lv.clouds) {
+    c.period = cd.period || CLOUD_PERIOD; c.onFrac = cd.on || CLOUD_ON;
+    c.offset = ((c.tx * (cd.wave || 0)) % 1 + 1) % 1;
   }
   if (def.rise) lv.rise = { start: def.rise.start * TILE, speed: def.rise.speed * TILE, delay: def.rise.delay ?? 2, gap: (def.rise.gap ?? 7) * TILE };
   if (!lv.spawns.length) lv.spawns.push({ x: 2 * TILE, y: 2 * TILE });
@@ -201,6 +223,8 @@ export class Game {
       climbing: 0, state: 'idle', dead: false,
       input: newInput(), prevInput: newInput(),
       ground: null,        // mover the player stands on
+      keys: 0,             // keys carried
+      grace: 0,            // seconds of protection after being revived
     };
     this.players.push(p);
     this.rebuildLinks();
@@ -209,6 +233,8 @@ export class Game {
   }
 
   removePlayer(id) {
+    const gone = this.players.find(p => p.id === id);
+    if (gone) this.dropKeys(gone);
     this.players = this.players.filter(p => p.id !== id);
     this.rebuildLinks();
   }
@@ -418,7 +444,7 @@ export class Game {
   }
 
   stateOf(p) {
-    if (p.dead) return 'dead';
+    if (p.dead) return 'downed';
     if (p.anchor) return 'grab';
     if (p.climbing) return 'climb';
     if (!p.onGround) return p.vy < 0 ? 'jump' : 'fall';
@@ -426,6 +452,8 @@ export class Game {
   }
 
   updatePlayer(p) {
+    if (p.dead) { this.updateDowned(p); return; }
+    p.grace = Math.max(0, p.grace - DT);
     const inp = p.input, prev = p.prevInput;
     const jumpPressed = inp.j && !prev.j;
     if (jumpPressed) p.jumpBuf = JUMP_BUFFER; else p.jumpBuf = Math.max(0, p.jumpBuf - DT);
@@ -489,17 +517,18 @@ export class Game {
     if (onGround) { p.coyote = COYOTE; p.wallHops = 0; } else p.coyote = Math.max(0, p.coyote - DT);
     const dir = (inp.r ? 1 : 0) - (inp.l ? 1 : 0);
     if (dir) p.facing = dir;
+    const RUN = this.dragging(p) ? RUN_SPEED * DRAG_SPEED : RUN_SPEED;
     const acc = onGround ? ACC_GROUND : ACC_AIR;
     if (dir) {
-      if (p.vx * dir < RUN_SPEED) {
+      if (p.vx * dir < RUN) {
         p.vx += dir * acc * DT;
-        if (p.vx * dir > RUN_SPEED) p.vx = dir * RUN_SPEED;
+        if (p.vx * dir > RUN) p.vx = dir * RUN;
       } else {
         // already faster than running (a swing): keep the momentum, slow down gently
-        p.vx -= dir * Math.min(p.vx * dir - RUN_SPEED, (onGround ? FRICTION : 200) * DT);
+        p.vx -= dir * Math.min(p.vx * dir - RUN, (onGround ? FRICTION : 200) * DT);
       }
     } else if (onGround) {
-      const windy = this.lv.winds.some(wz => wz.fx && rectsOverlap(p.x, p.y, PW, PH, wz.x, wz.y, wz.w, wz.h));
+      const windy = this.lv.winds.some(wz => wz.active && wz.fx && rectsOverlap(p.x, p.y, PW, PH, wz.x, wz.y, wz.w, wz.h));
       const f = (windy ? 500 : FRICTION) * DT;   // wind makes the floor slippery
       p.vx = Math.abs(p.vx) <= f ? 0 : p.vx - Math.sign(p.vx) * f;
     } else {
@@ -542,7 +571,7 @@ export class Game {
 
     // ---- gravity & move ---------------------------------------------------------
     for (const wz of this.lv.winds) {
-      if (rectsOverlap(p.x, p.y, PW, PH, wz.x, wz.y, wz.w, wz.h)) {
+      if (wz.active && rectsOverlap(p.x, p.y, PW, PH, wz.x, wz.y, wz.w, wz.h)) {
         if (wz.fx) p.vx = Math.max(-WIND_MAX_VX, Math.min(WIND_MAX_VX, p.vx + wz.fx * DT));
         if (wz.fy) p.vy = Math.max(-WIND_MAX_UP, p.vy + wz.fy * DT);
       }
@@ -557,6 +586,40 @@ export class Game {
     if (hit.l || hit.r) p.vx = 0;
     if (hit.u && p.vy < 0) p.vy = 0;
     if (hit.d && p.vy > 0) p.vy = 0;
+  }
+
+  // knocked out: flat on the ground, no control; the yarn drags it along
+  updateDowned(p) {
+    p.anchor = null; p.climbing = 0;
+    p.downT = (p.downT || 0) + DT;
+    for (const wz of this.lv.winds) {
+      if (wz.active && rectsOverlap(p.x, p.y, PW, PH, wz.x, wz.y, wz.w, wz.h)) {
+        if (wz.fx) p.vx = Math.max(-WIND_MAX_VX, Math.min(WIND_MAX_VX, p.vx + wz.fx * 0.5 * DT));
+        if (wz.fy) p.vy = Math.max(-WIND_MAX_UP, p.vy + wz.fy * 0.5 * DT);
+      }
+    }
+    const ground = this.standingOn(p);
+    p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * DT);
+    if (ground && p.vy >= 0) {
+      p.vx *= 0.82;   // lying flat: lots of friction
+      if (ground.mover) this.moveBy(p, ground.mover.dx, ground.mover.dy);
+      else { const belt = this.beltUnder(p); if (belt) this.moveBy(p, belt * this.lv.beltSpeed * DT, 0); }
+    }
+    const hit = this.moveBy(p, p.vx * DT, p.vy * DT);
+    if (hit.d || hit.u) p.vy = 0;
+    if (hit.l || hit.r) p.vx = 0;
+  }
+
+  // is p tied to a knocked-out neighbour that the yarn is pulling?
+  dragging(p) {
+    const i = this.players.indexOf(p);
+    for (const j of [i - 1, i + 1]) {
+      const q = this.players[j];
+      if (!q || !q.dead) continue;
+      const link = this.links[Math.min(i, j)];
+      if (link && dist({ x: p.x, y: p.y }, { x: q.x, y: q.y }) >= link.len - 6) return true;
+    }
+    return false;
   }
 
   hookNear(p) {
@@ -580,7 +643,7 @@ export class Game {
         const d = Math.hypot(dx, dy);
         if (d <= L || d < 0.0001) continue;
         dx /= d; dy /= d;
-        const wa = a.anchor ? 0 : 1, wb = b.anchor ? 0 : 1;
+        const wa = a.anchor ? 0 : a.dead ? DOWN_WEIGHT : 1, wb = b.anchor ? 0 : b.dead ? DOWN_WEIGHT : 1;
         if (wa + wb === 0) continue;
         const corr = (d - L) / (wa + wb);
         if (wa) this.moveBy(a, dx * corr * wa, dy * corr * wa);
@@ -617,7 +680,7 @@ export class Game {
         if (m.riders) {
           // a riding lift: goes up while enough critters stand on it (never more than are in the room)
           // count critters held up by the lift itself (standing or holding on), not the floor beside it
-          m.load = this.players.filter(p => !p.dead && (p.anchor ? p.anchor.mover === m
+          m.load = this.players.filter(p => (p.anchor ? p.anchor.mover === m
             : p.vy >= 0 && (this.standingOn(p) || {}).mover === m)).length;
           m.dir = m.load >= Math.max(1, Math.min(m.riders, this.players.length)) ? 1 : -1;
           m.s = Math.max(0, Math.min(m.len, m.s + m.dir * m.speed * DT));
@@ -655,12 +718,18 @@ export class Game {
     // buttons
     for (const b of lv.buttons) {
       const was = b.pressed;
-      b.count = this.players.filter(p => !p.dead && rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4)).length;
+      b.count = this.players.filter(p => rectsOverlap(p.x, p.y, PW, PH + 2, b.x, b.y - 4, b.w, b.h + 4)).length;
       b.pressed = b.count >= this.needOf(b);
       if (b.pressed && !was) this.emit('button', b);
     }
     // doors
     for (const d of lv.doors) {
+      if (d.lock) {
+        const before = d.open;
+        if (d.latched) d.open = Math.min(1, d.open + DOOR_SPEED * DT);
+        if (before === 0 && d.open > 0) this.emit('door', d);
+        continue;
+      }
       const isDown = id => lv.buttons.some(b => b.id === id && b.pressed);
       // alone in the room, a two-plate (AND) door opens with either plate
       const solo = this.players.length === 1;
@@ -754,6 +823,40 @@ export class Game {
       if (this.riseDelay > 0) this.riseDelay -= DT;
       else this.dyeY = Math.max(-TILE * 4, this.dyeY - lv.rise.speed * DT);
     }
+    // keys: walk into one to pick it up; touch a locked door while carrying one to open it
+    for (const k of lv.keys) {
+      if (k.holder || k.used) continue;
+      const p = this.players.find(q => !q.dead && rectsOverlap(q.x, q.y, PW, PH, k.x + 4, k.y + 4, k.w - 8, k.h - 8));
+      if (p) { k.holder = p.id; p.keys++; this.emit('key', { x: k.x + 16, y: k.y + 16, id: p.id }); }
+    }
+    for (const d of lv.doors) {
+      if (!d.lock || d.latched) continue;
+      const p = this.players.find(q => q.keys > 0 && rectsOverlap(q.x - 3, q.y, PW + 6, PH, d.x, d.y, d.w, d.h));
+      if (!p) continue;
+      p.keys--; d.latched = true;
+      const k = lv.keys.find(kk => kk.holder === p.id && !kk.used);
+      if (k) { k.used = true; k.holder = null; }
+      this.emit('unlock', { x: d.x + 16, y: d.y + d.h / 2, id: p.id });
+    }
+    // clouds come and go (a wave along the row); they warn before vanishing
+    for (const c of lv.clouds) {
+      const ph = ((this.time / c.period) + c.offset) % 1;
+      const on = ph < c.onFrac;
+      const want = on ? 1 : 0;
+      c.solid = Math.max(0, Math.min(1, c.solid + (want ? 6 : -6) * DT));
+      c.warn = on && ph > c.onFrac - 0.6 / c.period ? 1 : 0;
+      lv.tiles[c.i] = on ? T_ONEWAY : T_EMPTY;
+    }
+    // gusts blow on a cycle
+    for (const wz of lv.winds) {
+      if (!wz.period) continue;
+      const ph = ((this.time / wz.period) + wz.offset) % 1;
+      const was = wz.active;
+      wz.active = ph < wz.onFrac;
+      wz.on = Math.max(0, Math.min(1, wz.on + (wz.active ? 4 : -4) * DT));
+      wz.warn = !wz.active && ph > 1 - 0.7 / wz.period ? 1 : 0;
+      if (wz.active && !was) this.emit('gust', { x: wz.x + wz.w / 2, y: wz.y + wz.h / 2 });
+    }
     // hooks: "used" only while someone holds them
     for (const h of lv.hooks) h.used = this.players.some(p => p.anchor && p.anchor.hook === h);
     // checkpoints (index 0 is the start)
@@ -770,7 +873,13 @@ export class Game {
   checkHazards() {
     const lv = this.lv;
     for (const p of this.players) {
-      let dead = p.y > lv.h * TILE + 160;
+      const out = p.y > lv.h * TILE + 160;
+      if (p.dead) {
+        if (out) this.rescue(p);
+        continue;
+      }
+      if (!out && p.grace > 0) continue;
+      let dead = out;
       if (!dead) {
         // spikes: shrunken hitbox so grazing an edge is fair
         const x = p.x + 4, y = p.y + 8, w = PW - 8, h = PH - 8;
@@ -787,16 +896,51 @@ export class Game {
         if (sc.deadly && rectsOverlap(p.x + 3, p.y + 3, PW - 6, PH - 6, sc.x + 10, sc.y + 18, sc.w - 20, sc.h - 30)) { dead = true; break; }
       }
       if (!dead && this.dyeY !== null && p.y + PH / 2 > this.dyeY + 4) dead = true;
-      if (dead) {
-        p.dead = true; p.state = 'dead';
-        this.phase = 'dead';
-        this.phaseTimer = DEATH_DELAY;
-        this.deaths++;
-        this.emit('death', p);
-        for (const q of this.players) { q.anchor = null; }
-        return;
-      }
+      if (dead) this.knockOut(p, out);
+      else if (p.onGround && !p.ground) { p.safeX = p.x; p.safeY = p.y; }   // last safe footing
     }
+    // the dye swallows everyone below it, knocked out or not
+    if (this.players.length && this.players.every(p => p.dead) ||
+        (this.dyeY !== null && this.players.length && this.players.every(p => p.dead || p.y + PH / 2 > this.dyeY + 4))) {
+      this.phase = 'dead';
+      this.phaseTimer = DEATH_DELAY;
+      this.deaths++;
+      this.emit('death', this.players[0]);
+      for (const q of this.players) q.anchor = null;
+      return;
+    }
+    // a living teammate who touches a knocked-out one wakes them up
+    for (const p of this.players) {
+      if (!p.dead || (p.downT || 0) < DOWN_MIN) continue;
+      const helper = this.players.find(q => !q.dead && q !== p && rectsOverlap(q.x - 3, q.y - 3, PW + 6, PH + 6, p.x, p.y, PW, PH));
+      if (!helper) continue;
+      p.dead = false; p.grace = REVIVE_GRACE; p.vy = -180; p.state = 'jump';
+      this.emit('revive', p);
+    }
+  }
+
+  // a carried key falls where its carrier last stood safely
+  dropKeys(p) {
+    for (const k of this.lv.keys) {
+      if (k.holder !== p.id) continue;
+      k.holder = null;
+      k.x = (p.safeX ?? p.x) + PW / 2 - TILE / 2; k.y = (p.safeY ?? p.y) + PH - TILE;
+    }
+    p.keys = 0;
+  }
+
+  knockOut(p, fellOut) {
+    this.dropKeys(p);
+    p.dead = true; p.downT = 0; p.state = 'downed'; p.anchor = null; p.vx *= 0.3;
+    if (fellOut) this.rescue(p);
+    this.emit('down', p);
+  }
+
+  // fell out of the world: put the body back next to the nearest living teammate
+  rescue(p) {
+    const q = this.players.filter(o => !o.dead).sort((a, b) => dist(a, p) - dist(b, p))[0];
+    if (q) { p.x = q.x; p.y = q.y; } else { const cp = this.lv.checkpoints[this.checkpoint]; p.x = cp.sx - PW / 2; p.y = cp.sy - PH - 1; }
+    p.vx = p.vy = 0;
   }
 
   respawnAll() {
@@ -805,6 +949,10 @@ export class Game {
     for (const l of this.links) l.len = LINK_MAX;
     for (const c of this.lv.crumbles) { c.state = 'idle'; c.timer = 0; this.lv.tiles[c.i] = T_SOLID; }
     for (const d of this.lv.doors) d.holdLeft = 0;
+    for (const p of this.players) { p.grace = REVIVE_GRACE; p.safeX = p.safeY = undefined; }
+    // a key nobody has used yet goes back where it was found
+    for (const k of this.lv.keys) if (!k.used) { k.holder = null; k.x = k.hx; k.y = k.hy; }
+    for (const p of this.players) p.keys = 0;
     for (const m of this.lv.movers) if (m.when || m.riders) { m.s = 0; m.dir = -1; }
     this.resetRise();
     // latched doors stay open: progress is kept.
@@ -816,6 +964,7 @@ export class Game {
     if (!g || !this.players.length) return;
     const all = this.players.every(p => rectsOverlap(p.x, p.y, PW, PH, g.x, g.y, g.w, g.h));
     if (all) {
+      for (const p of this.players) p.dead = false;
       this.phase = 'win';
       this.phaseTimer = WIN_DELAY;
       this.emit('win', { x: g.x + g.w / 2, y: g.y + g.h / 2 });
@@ -835,7 +984,7 @@ export class Game {
       phase: this.phase,
       deaths: this.deaths,
       cp: this.checkpoint,
-      players: this.players.map(p => [p.id, r1(p.x), r1(p.y), Math.round(p.vx), Math.round(p.vy), p.facing, p.state]),
+      players: this.players.map(p => [p.id, r1(p.x), r1(p.y), Math.round(p.vx), Math.round(p.vy), p.facing, p.state, p.keys]),
       links: this.links.map(l => Math.round(l.len)),
       doors: lv.doors.map(d => r2(d.open)),
       buttons: lv.buttons.map(b => b.pressed ? 1 : 0),
@@ -851,6 +1000,9 @@ export class Game {
       cutters: lv.scissors.map(sc => sc.path ? [r1(sc.x), r1(sc.y)] : 0),
       needles: lv.needles.map(n => r2(n.out)),
       dye: this.dyeY === null ? null : r1(this.dyeY),
+      keys: lv.keys.map(k => (k.holder || k.used ? 0 : [r1(k.x), r1(k.y)])),
+      clouds: lv.clouds.map(c => (c.warn ? -1 : 1) * r2(c.solid)),
+      winds: lv.winds.map(wz => wz.period ? [r2(wz.on), wz.warn] : 1),
     };
   }
 }

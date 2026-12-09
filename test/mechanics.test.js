@@ -15,8 +15,7 @@ test('fragile blocks tear after being stood on, then come back', () => {
   run(g, 20);
   assert.equal(g.lv.crumbles.some(c => c.state === 'shake'), true);
   run(g, 60);
-  assert.ok(p.y > 3 * TILE, 'fell through');
-  assert.ok(g.deaths >= 1 || p.y > 3 * TILE);
+  assert.ok(p.y > 3 * TILE || g.deaths >= 1, 'fell through');
 });
 
 test('a weight plate needs enough critters (never more than are in the room)', () => {
@@ -173,4 +172,104 @@ test('a team lift counts riders who hold on to it', () => {
   assert.ok(a.anchor && a.anchor.mover === m, 'a holds on to the lift');
   assert.equal(m.load, 2);
   assert.ok(m.y < 4 * TILE - 10, 'the lift is rising');
+});
+
+// ---- v4: keys, knock-outs, clouds, gusts -------------------------------------
+
+test('a key opens a locked door for good', () => {
+  const g = new Game({ name: 'k', map: ['.........', '.S.*..&..', '#########'] });
+  const p = g.addPlayer(1, 'a', 0);
+  const lock = g.lv.doors.find(d => d.lock);
+  assert.ok(lock && g.doorSolid(lock));
+  run(g, 90, { 1: { r: true } });
+  assert.equal(g.lv.keys[0].used, true);
+  assert.equal(p.keys, 0);
+  assert.equal(lock.latched, true);
+  run(g, 30);
+  assert.ok(!g.doorSolid(lock));
+  assert.ok(g.events.some(e => e.e === 'unlock'));
+});
+
+test('a lock stays shut without a key', () => {
+  const g = new Game({ name: 'k', map: ['.........', '.S....&..', '#########'] });
+  const p = g.addPlayer(1, 'a', 0);
+  run(g, 120, { 1: { r: true } });
+  assert.ok(p.x < 6 * TILE, 'blocked by the lock');
+});
+
+test('a knocked-out teammate lies flat, is dragged slowly, and wakes when touched', () => {
+  const g = new Game({ name: 'd', map: ['....................', '.S..................', '####################'] });
+  const a = g.addPlayer(1, 'a', 0), b = g.addPlayer(2, 'b', 1);
+  run(g, 5);
+  g.knockOut(b);
+  assert.equal(b.dead, true);
+  assert.equal(g.phase, 'play', 'one down does not restart the team');
+  assert.equal(g.stateOf(b), 'downed');
+  // b ignores input
+  const bx = b.x; run(g, 20, { 2: { l: true, j: true } });
+  assert.ok(Math.abs(b.x - bx) < 2);
+  // a drags b to the right, slower than running free
+  a.x = b.x + 60; const ax = a.x;
+  run(g, 60, { 1: { r: true } });
+  assert.ok(b.x > bx + 40, 'b is dragged along');
+  assert.ok(a.x - ax < 230 * 0.8, 'dragging is slower than running');
+  // walk back to b: touching wakes them up (after a moment lying down)
+  for (let i = 0; i < 180 && b.dead; i++) { g.setInput(1, { l: true }); g.step(); }
+  assert.equal(b.dead, false);
+  assert.ok(g.events.some(e => e.e === 'revive'));
+});
+
+test('the team restarts only when everyone is down', () => {
+  const g = new Game({ name: 'd', map: ['..........', '.S........', '##########'] });
+  const a = g.addPlayer(1, 'a', 0), b = g.addPlayer(2, 'b', 1);
+  run(g, 5);
+  g.knockOut(a);
+  g.checkHazards();
+  assert.equal(g.phase, 'play');
+  b.x = 9 * TILE;   // out of reach so nobody revives anyone
+  g.knockOut(b); g.checkHazards();
+  assert.equal(g.phase, 'dead');
+  assert.equal(g.deaths, 1);
+});
+
+test('a knocked-out body still weighs down a plate', () => {
+  const g = new Game({ name: 'w', map: ['.......A.', '.S.a...A.', '#########'], weights: { a: 2 } });
+  const a = g.addPlayer(1, 'a', 0), b = g.addPlayer(2, 'b', 1);
+  const plate = g.lv.buttons[0];
+  a.x = b.x = plate.x; run(g, 5);
+  g.knockOut(b); a.grace = 0;
+  run(g, 5, { 1: {} });
+  assert.equal(plate.count, 2);
+});
+
+test('clouds come and go; gusts blow on a cycle', () => {
+  const g = new Game({ name: 'c', map: ['......', '.S....', '~~~~~~', '......'], clouds: { period: 2, on: 0.5 },
+    winds: [{ x0: 0, y0: 0, x1: 5, y1: 1, fx: 800, period: 2, on: 0.5 }] });
+  g.addPlayer(1, 'a', 0);
+  const c = g.lv.clouds[0], wz = g.lv.winds[0];
+  const seen = { cloudOn: false, cloudOff: false, gustOn: false, gustOff: false };
+  for (let i = 0; i < 260; i++) {
+    g.step();
+    seen[g.lv.tiles[c.i] ? 'cloudOn' : 'cloudOff'] = true;
+    seen[wz.active ? 'gustOn' : 'gustOff'] = true;
+  }
+  assert.deepEqual(seen, { cloudOn: true, cloudOff: true, gustOn: true, gustOff: true });
+});
+
+test('a knocked-out carrier drops the key where they last stood; a full reset sends it home', () => {
+  const g = new Game({ name: 'k', map: ['............', '.S.*........', '############'] });
+  const a = g.addPlayer(1, 'a', 0), b = g.addPlayer(2, 'b', 1);
+  run(g, 40, { 1: { r: true }, 2: { r: true } });
+  const key = g.lv.keys[0];
+  const carrier = g.players.find(p => p.keys > 0);
+  assert.ok(carrier, 'someone picked the key up');
+  run(g, 10);
+  g.knockOut(carrier);
+  assert.equal(key.holder, null);
+  assert.ok(Math.abs(key.x - carrier.x) < TILE, 'dropped by the body');
+  for (const p of g.players) if (!p.dead) g.knockOut(p);
+  g.checkHazards();
+  for (let i = 0; i < 80 && g.phase === 'dead'; i++) g.step();
+  assert.equal(key.x, key.hx);
+  assert.equal(a.keys + b.keys, 0);
 });

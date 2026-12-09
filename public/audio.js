@@ -304,6 +304,11 @@ export function sfx(name, opts) {
       case 'timer': tone(channel, 760, now, .095, .07, 'sine', .002, .07); tone(channel, 380, now + .012, .11, .025, 'triangle'); break;
       case 'needles': glide(channel, 920, 3100, now, .12, .085, 'triangle'); tone(channel, 2260, now + .045, .18, .06, 'sine', .002, .13); noise(channel, now + .025, .07, .035, 6800); break;
       case 'lift': glide(channel, 118, 176, now, .48, .075, 'sine'); tone(channel, 236, now + .04, .5, .035, 'triangle', .03, .2); noise(channel, now, .42, .025, 720); break;
+      case 'key': [784, 1175, 1568].forEach((f, i) => tone(channel, f, now + i * .055, .28, .075 - i * .008, i === 1 ? 'triangle' : 'sine', .004, .2, (i - 1) * .2)); noise(channel, now + .04, .12, .018, 6200); break;
+      case 'unlock': noise(channel, now, .1, .105, 520); glide(channel, 145, 82, now, .16, .13, 'square'); [523, 784, 1047].forEach((f, i) => tone(channel, f, now + .12 + i * .06, .3, .065, 'triangle', .005, .2, (i - 1) * .18)); break;
+      case 'down': glide(channel, 155, 62, now, .24, .11, 'sine'); noise(channel, now + .02, .17, .095, 410); tone(channel, 92, now + .04, .18, .07, 'triangle', .006, .14); break;
+      case 'revive': [392, 523, 659, 1047].forEach((f, i) => tone(channel, f, now + i * .065, i === 3 ? .42 : .2, .07, i === 3 ? 'sine' : 'triangle', .004, .22, (i % 2 ? .22 : -.22))); glide(channel, 620, 1480, now + .08, .28, .045, 'sine'); noise(channel, now + .16, .1, .018, 7200); break;
+      case 'gust': noise(channel, now, .62, .13, 1750); glide(channel, 980, 240, now, .54, .075, 'sine'); noise(channel, now + .08, .36, .05, 3600, .25); break;
       default: break;
     }
   } catch (_) { /* no-op */ }

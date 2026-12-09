@@ -442,100 +442,140 @@ function level7() {
 }
 
 // ---------------------------------------------------------------------------
+// The hand-made levels get a key and a locked door too: the key lies a few steps past a
+// checkpoint (`cp`, counted from 1), the lock stands `gap` columns before the goal, six tall
+// on the goal's floor with wall above it to the ceiling.
+function withKey(def, { theme, cp, ahead = 3, gap = 2 }) {
+  const rows = def.map.map(r => r.split(''));
+  const at = (x, y) => (rows[y] && rows[y][x]) || '.';
+  const cps = [];
+  rows.forEach((r, y) => r.forEach((c, x) => { if (c === 'C') cps.push({ x, y }); }));
+  cps.sort((a, b) => a.x - b.x);
+  const c = cps[cp - 1];
+  if (!c) throw new Error(`${def.name}: no checkpoint ${cp}`);
+  const kx = [ahead, ahead + 1, ahead + 2, ahead - 1, ahead + 3, -2, -3].map(d => c.x + d)
+    .find(x => at(x, c.y) === '.' && at(x, c.y - 1) === '.' && '#='.includes(at(x, c.y + 1)));
+  if (kx === undefined) throw new Error(`${def.name}: no room for the key near checkpoint ${cp}`);
+  rows[c.y][kx] = '*';
+  let gx = Infinity, gy = 0;
+  rows.forEach((r, y) => r.forEach((ch, x) => { if (ch === 'G') { gx = Math.min(gx, x); gy = Math.max(gy, y); } }));
+  const lx = gx - gap;
+  for (let y = Math.max(0, gy - 5); y <= gy; y++) {
+    if (at(lx, y) !== '.') throw new Error(`${def.name}: lock column ${lx} blocked at row ${y}`);
+    rows[y][lx] = '&';
+  }
+  for (let y = 0; y < gy - 5; y++) rows[y][lx] = '#';
+  return { ...def, theme, map: rows.map(r => r.join('')) };
+}
+
+// ---------------------------------------------------------------------------
 // Levels built from sections (parts.js). Each section lists the moves its route needs;
 // the route test plays every one of them.
 
 const NEEDLES = { period: 2.0, out: 0.45, wave: -0.08 };
+const CLOUDS = { period: 3.2, on: 0.62, wave: 0.07 };
+const KEY = '拿到鑰匙才能打開終點前的鎖門。';
 
+// Chapter 1 — 毛線房間: jumps, paper bridges, hooks, springs, climbing walls, simple plates.
+// Chapter 2 — 縫紉工坊: scissors, belts, pop-up needles, ferries, team lifts, team plates.
+// Chapter 3 — 風暴之上: winds, gusts that come and go, vanishing clouds.
+// Each chapter keeps no more than about a third of its sections from the chapters before.
 const NEW = {
-  walk: compose({ name: '毛球散步', theme: 'garden',
-    hint: '跳過小坑、走過紙橋（別停下來）、抓住掛勾盪過去。彈簧可以把人彈上高牆。',
-    parts: [P.start(), P.flat(2), P.stairs(2), P.pits([2, 3]), P.cp(), P.paper(6), P.stones([1, -1]), P.cp(),
-      P.hooks(2), P.spring(5), P.cp(), P.drop(4), P.pits([3, 3, 2], [0, 2, -2]), P.drop(3), P.goal()] }),
-  buttons: compose({ name: '按鈕練習', theme: 'yarnroom',
-    hint: '同色同號的按鈕開對應的門。有點點的要好幾個人一起踩；有叉的門，踩下按鈕反而會關。',
-    parts: [P.start(), P.timed(2.5), P.cp(), P.weight(2), P.pits([2, 3]), P.cp(), P.swap(), P.ferry(8), P.cp(),
-      P.climb(4), P.drop(4), P.both(), P.cp(), P.needles(10), P.goal()], needles: NEEDLES }),
-  hills: compose({ name: '線團山丘', theme: 'garden',
-    hint: '一路往上又往下。掛勾一個比一個高，紙橋踩了就會破。',
-    parts: [P.start(), P.stairs(3), P.hooks(3, 2), P.cp(), P.drop(5), P.paper(8), P.climb(4), P.cp(), P.drop(6),
-      P.spring(7), P.cp(), P.hooks(3), P.drop(5), P.stones([1, -1, 1]), P.cp(), P.pits([3, 3, 3], [-2, 0, 2]), P.goal()] }),
-  storeroom: compose({ name: '針線倉庫', theme: 'rooftop',
-    hint: '地上的針一波一波彈出來，看準空檔再走。往回跑的輸送帶要用力衝。',
-    parts: [P.start(), P.needles(10), P.belt(12, -1, false), P.cp(), P.lift(6), P.needles(8), P.timed(2), P.cp(),
-      P.paper(7), P.hooks(3), P.cp(), P.drop(4), P.belt(14, 1, false), P.pits([3, 3]), P.goal()], needles: NEEDLES }),
+  // ---- chapter 1 ----
+  hop: compose({ name: '跳跳小路', theme: 'yarnroom',
+    hint: `跳上台階、跳過尖刺坑、踩著小石頭過去。${KEY}`,
+    parts: [P.start(), P.stairs(2), P.pits([2, 2]), P.cp(), P.stones([1, -1]), P.keyHigh(2), P.pits([2, 3]), P.goal()] }),
+  springs: compose({ name: '彈簧屋', theme: 'yarnroom',
+    hint: `踩上彈簧就能彈上高牆；普通的牆可以抓住爬上去。鑰匙在彈簧上面的高台。`,
+    parts: [P.start(), P.flat(2), P.spring(5), P.cp(), P.paper(5), P.climb(3), P.cp(), P.keyTower(5, true),
+      P.pits([2, 3], [0, 2]), P.drop(3), P.spring(6), P.cp(), P.paper(7), P.goal()] }),
+  hooks: compose({ name: '掛勾晾衣', theme: 'yarnroom',
+    hint: `按住抓取鍵掛在掛勾上盪過去，隊友會被毛線一起拉著。${KEY}`,
+    parts: [P.start(), P.hooks(2), P.cp(), P.hooks(3), P.drop(3), P.stones([1, -1, 1]), P.cp(), P.hooks(3, 2), P.key(),
+      P.drop(4), P.hooks(4), P.cp(), P.paper(6), P.goal()] }),
+  buttons: compose({ name: '按鈕初體驗', theme: 'yarnroom',
+    hint: `踩下按鈕打開同號的門。有計時的門，放開按鈕後幾秒就會關上。鑰匙在小平台上。`,
+    parts: [P.start(), P.weight(1), P.cp(), P.timed(3), P.stairs(2), P.paper(6), P.cp(), P.hooks(3), P.weight(1),
+      P.keyHigh(2), P.timed(2.5), P.climb(4), P.cp(), P.pits([3, 3], [0, -2]), P.timed(2), P.drop(4), P.goal()] }),
+  hills: compose({ name: '毛線山丘', theme: 'yarnroom',
+    hint: `一路往上又往下：掛勾一個比一個高，紙橋踩了就會破，鑰匙在一面高牆上。`,
+    parts: [P.start(), P.stairs(3), P.hooks(3, 2), P.cp(), P.drop(5), P.paper(8), P.climb(4), P.cp(), P.keyTower(4),
+      P.drop(4), P.spring(7), P.cp(), P.hooks(3), P.timed(2), P.stones([1, -1, 1]), P.cp(),
+      P.pits([3, 3, 3], [-2, 0, 2]), P.drop(3), P.goal()] }),
   cleanup: compose({ name: '大掃除', theme: 'yarnroom',
-    hint: '第一章的總複習：按鈕、紙橋、電梯、掛勾全都來。',
-    parts: [P.start(), P.stairs(2), P.hooks(3), P.cp(), P.weight(3), P.swap(), P.cp(), P.paper(8), P.climb(4),
-      P.needles(8), P.cp(), P.drop(6), P.ferry(10), P.both(), P.cp(), P.spring(6), P.hooks(4), P.cp(), P.drop(6),
-      P.lift(7), P.cp(), P.drop(5), P.stones([1, -1, 1, -1]), P.goal()], needles: NEEDLES }),
+    hint: `第一章的總複習。拿鑰匙的人倒下時鑰匙會掉在原地，記得撿回來。`,
+    parts: [P.start(), P.stairs(2), P.hooks(3), P.cp(), P.weight(1), P.paper(8), P.climb(4), P.cp(),
+      P.stones([1, -1, 1, -1]), P.spring(6), P.cp(), P.drop(6), P.hooks(4, 2), P.key(), P.cp(), P.drop(6), P.timed(2),
+      P.pits([3, 3, 3], [0, -2, 2]), P.drop(4), P.cp(), P.hooks(4), P.paper(10), P.cp(), P.climb(4),
+      P.stones([1, -1, 1]), P.goal()] }),
 
-  gears: compose({ name: '齒輪輸送帶', theme: 'workshop',
-    hint: '輸送帶上有剪刀來回巡邏，剪刀張開時才衝過去。',
-    parts: [P.start(), P.belt(14, 1), P.cp(), P.scissors(3), P.pits([2, 3]), P.cp(), P.belt(12, -1), P.climb(4),
-      P.needles(10), P.cp(), P.ferry(9), P.timed(2), P.cp(), P.belt(16, 1), P.hooks(3), P.drop(4), P.goal()], needles: NEEDLES }),
-  windmill: compose({ name: '風車花園', theme: 'garden',
-    hint: '逆風時抓地等一等；上升氣流把人吹上高台；順風可以跳很遠。',
-    parts: [P.start(), P.headwind(3), P.cp(), P.updraft(10), P.hooks(3), P.cp(), P.drop(6), P.tailwind(), P.paper(6),
-      P.cp(), P.updraft(8), P.drop(6), P.headwind(2), P.cp(), P.tailwind(), P.stones([1, -1]), P.goal()] }),
+  // ---- chapter 2 ----
+  belts: compose({ name: '輸送帶', theme: 'workshop',
+    hint: `輸送帶會把人往前或往後送；地上的針一波一波彈出來，看準空檔再走。${KEY}`,
+    parts: [P.start(), P.belt(10, 1, false), P.needles(8), P.cp(), P.belt(10, -1, false), P.stairs(2), P.keyHigh(2),
+      P.cp(), P.needles(10), P.belt(12, 1), P.goal()], needles: NEEDLES }),
+  gears: compose({ name: '齒輪電梯', theme: 'workshop',
+    hint: `浮台會載大家過尖刺；電梯要全隊站上去才會升起；點點按鈕要好幾個人一起踩。`,
+    parts: [P.start(), P.ferry(8), P.cp(), P.lift(6), P.belt(12, -1, false), P.cp(), P.weight(2), P.needles(10),
+      P.key(), P.cp(), P.ferry(10), P.drop(4), P.lift(5), P.climb(4), P.goal()], needles: NEEDLES }),
   maze: compose({ name: '剪刀迷宮', theme: 'workshop',
-    hint: '一整排剪刀依序開合，跟著節奏一個接一個過去。',
+    hint: `一整排剪刀依序開合，跟著節奏一個接一個過去。有叉的門，踩下按鈕反而會關。`,
     parts: [P.start(), P.scissors(2), P.weight(2), P.cp(), P.scissors(4, 0.15), P.both(), P.cp(), P.belt(14, 1),
-      P.spring(6), P.cp(), P.needles(12), P.scissors(3), P.cp(), P.drop(4), P.swap(), P.belt(12, -1), P.cp(),
-      P.hooks(4), P.goal()], needles: NEEDLES }),
-  laundry: compose({ name: '晾衣場', theme: 'rooftop',
-    hint: '晾衣繩上一路都是掛勾。抓住、盪過去，別讓隊友掉下去。',
-    parts: [P.start(), P.hooks(4), P.cp(), P.hooks(3, 2), P.cp(), P.paper(8), P.hooks(4), P.cp(), P.drop(4),
-      P.ferry(10), P.hooks(3, 2), P.cp(), P.needles(10), P.climb(4), P.hooks(4), P.cp(), P.drop(6), P.tailwind(),
-      P.goal()], needles: NEEDLES }),
+      P.keyTower(4, true), P.cp(), P.needles(12), P.scissors(3), P.swap(), P.cp(), P.hooks(3), P.goal()], needles: NEEDLES }),
+  pins: compose({ name: '針山', theme: 'workshop',
+    hint: `針一波接一波像海浪；跟在浪後面走。輸送帶上有巡邏的剪刀。`,
+    parts: [P.start(), P.needles(10), P.ferry(8), P.cp(), P.belt(12, -1, false), P.needles(12), P.cp(), P.lift(6),
+      P.key(), P.scissors(3), P.cp(), P.needles(14), P.paper(6), P.swap(), P.cp(), P.drop(4), P.belt(14, 1),
+      P.ferry(10), P.goal()], needles: { period: 1.8, out: 0.5, wave: -0.1 } }),
+  night: compose({ name: '工廠夜班', theme: 'workshop',
+    hint: `機關一個接一個：誰踩按鈕、誰先過、誰拿鑰匙，要先講好。`,
+    parts: [P.start(), P.timed(2), P.scissors(3), P.cp(), P.both(), P.belt(14, -1), P.cp(), P.lift(6), P.needles(10),
+      P.keyHigh(2), P.cp(), P.scissors(4, 0.15), P.ferry(12), P.cp(), P.drop(6), P.weight(3), P.belt(16, 1), P.cp(),
+      P.swap(), P.needles(12), P.climb(4), P.goal()], needles: NEEDLES }),
   gate: compose({ name: '工坊大門', theme: 'workshop',
-    hint: '第二章的最後一關：剪刀、輸送帶、按鈕和電梯一起考驗默契。',
+    hint: `第二章的最後一關：剪刀、輸送帶、按鈕和電梯一起考驗默契。`,
     parts: [P.start(), P.timed(2), P.scissors(3), P.cp(), P.weight(3), P.belt(14, 1), P.cp(), P.both(), P.lift(6),
-      P.cp(), P.needles(10), P.swap(), P.cp(), P.hooks(4), P.spring(5), P.cp(), P.drop(6), P.scissors(4),
-      P.belt(14, -1), P.cp(), P.drop(4), P.weight(4), P.goal()], needles: NEEDLES }),
+      P.cp(), P.needles(10), P.swap(), P.cp(), P.hooks(4), P.keyTower(5, true), P.cp(), P.drop(2), P.scissors(4),
+      P.belt(14, -1), P.cp(), P.drop(4), P.weight(4), P.ferry(10), P.goal()], needles: NEEDLES }),
 
-  night: compose({ name: '夜裡的屋頂', theme: 'rooftop',
-    hint: '屋頂又高又滑，掛勾一路往上。小心巡邏的剪刀。',
-    parts: [P.start(), P.pits([3, 3, 3], [-2, 0, 2]), P.cp(), P.hooks(4, 2), P.cp(), P.needles(12), P.paper(10),
-      P.cp(), P.drop(6), P.swap(), P.ferry(12), P.cp(), P.climb(4), P.belt(14, -1), P.hooks(4), P.cp(),
-      P.stones([1, -1, 1, -1]), P.spring(7), P.cp(), P.drop(8), P.scissors(4), P.goal()], needles: NEEDLES }),
-  thunder: compose({ name: '雷雨陣陣', theme: 'storm',
-    hint: '風一陣一陣的：逆風抓地，順風飛遠，上升氣流直上高台。',
-    parts: [P.start(), P.headwind(3), P.cp(), P.tailwind(), P.hooks(3, 2), P.cp(), P.updraft(9), P.hooks(3), P.cp(),
-      P.drop(8), P.paper(8), P.headwind(3), P.cp(), P.tailwind(), P.climb(4), P.cp(), P.drop(8), P.needles(10),
-      P.goal()], needles: NEEDLES }),
-  bridges: compose({ name: '斷線橋', theme: 'garden',
-    hint: '到處都是紙橋，一停下來就會破。全隊一起往前衝！',
-    parts: [P.start(), P.paper(8), P.stones([1, -1, 1]), P.cp(), P.paper(10), P.hooks(4), P.cp(), P.ferry(10),
-      P.paper(8), P.both(), P.cp(), P.climb(4), P.paper(12), P.cp(), P.hooks(3, 2), P.drop(6), P.paper(10),
-      P.goal()] }),
-  eye: compose({ name: '暴風眼', theme: 'storm',
-    hint: '在暴風裡上上下下，所有人一起踩按鈕才能過最後的門。',
-    parts: [P.start(), P.updraft(10), P.tailwind(), P.cp(), P.hooks(4), P.drop(6), P.headwind(3), P.cp(),
-      P.updraft(8), P.paper(8), P.cp(), P.drop(10), P.tailwind(), P.weight(4), P.cp(), P.lift(7), P.hooks(3), P.cp(),
-      P.drop(8), P.headwind(2), P.goal()] }),
-  pins: compose({ name: '千針路', theme: 'dyeworks',
-    hint: '針一波接一波，像海浪一樣。抓準節奏，跟在浪後面走。',
-    parts: [P.start(), P.needles(14), P.cp(), P.belt(14, -1, false), P.needles(10), P.cp(), P.scissors(3), P.climb(4),
-      P.needles(12), P.cp(), P.hooks(4), P.timed(1.8), P.cp(), P.drop(4), P.needles(16), P.swap(), P.cp(),
-      P.spring(7), P.needles(10), P.goal()], needles: { period: 1.8, out: 0.5, wave: -0.1 } }),
-  spool: compose({ name: '最後的線軸', theme: 'dyeworks',
-    hint: '機關一個接一個，誰踩按鈕、誰先過，要先講好。',
-    parts: [P.start(), P.both(), P.scissors(3), P.cp(), P.belt(16, 1), P.spring(7), P.cp(), P.hooks(4, 2), P.cp(),
-      P.drop(8), P.paper(10), P.swap(), P.cp(), P.ferry(12), P.needles(12), P.cp(), P.weight(4), P.updraft(8),
-      P.cp(), P.drop(10), P.scissors(4), P.goal()], needles: NEEDLES }),
+  // ---- chapter 3 ----
+  clouds: compose({ name: '雲端小徑', theme: 'storm',
+    hint: `雲會一下出現一下消失，開始閃的時候就快不見了。順風可以跳很遠。${KEY}`,
+    parts: [P.start(), P.clouds([0, 0]), P.cp(), P.tailwind(), P.cloudBridge(6), P.cp(), P.keyHigh(2),
+      P.clouds([1, -1, 1]), P.hooks(3), P.goal()], clouds: CLOUDS }),
+  gusts: compose({ name: '陣風', theme: 'storm',
+    hint: `風是一陣一陣的：起風前會先有警告，逆風時抓住地面，等風停再走。`,
+    parts: [P.start(), P.gusts(2), P.cp(), P.clouds([0, 1, -1]), P.gustJump(), P.cp(), P.updraft(8), P.key(), P.drop(6),
+      P.gusts(3), P.cp(), P.cloudBridge(8), P.paper(6), P.goal()], clouds: CLOUDS }),
+  updraft: compose({ name: '上升氣流', theme: 'storm',
+    hint: `上升氣流只有在吹的時候才會把人送上去；在雲上等的時候別讓雲消失。`,
+    parts: [P.start(), P.updraft(8), P.clouds([0, -1]), P.cp(), P.drop(6), P.gustLift(9), P.keyTower(4), P.cp(),
+      P.drop(8), P.tailwind(), P.cloudBridge(8), P.cp(), P.gustLift(8), P.hooks(3), P.cp(), P.drop(8), P.gusts(3),
+      P.belt(12, -1, false), P.goal()], clouds: CLOUDS }),
+  thunder: compose({ name: '雷雨橋', theme: 'storm',
+    hint: `雲橋、陣風和剪刀一起來。全隊抓好彼此，一個倒下就趕快回去拉他起來。`,
+    parts: [P.start(), P.cloudBridge(8), P.gusts(3), P.cp(), P.scissors(3), P.clouds([1, -1, 1, -1]), P.cp(),
+      P.gustJump(), P.paper(10), P.key(), P.cp(), P.updraft(8), P.cloudBridge(10), P.cp(), P.drop(8), P.headwind(3),
+      P.needles(10), P.cp(), P.gustJump(), P.clouds([0, -1, -2]), P.goal()], clouds: CLOUDS, needles: NEEDLES }),
   finale: compose({ name: '打個大結', theme: 'storm',
-    hint: '最後一關！所有學過的機關都在這裡。綁緊彼此，一起到終點。',
-    parts: [P.start(), P.timed(1.8), P.pits([3, 3, 3], [-2, -2, 0]), P.cp(), P.hooks(4), P.paper(10), P.cp(), P.both(),
-      P.belt(14, -1), P.cp(), P.updraft(9), P.hooks(3), P.cp(), P.drop(10), P.swap(), P.scissors(4), P.cp(),
-      P.tailwind(), P.climb(4), P.needles(12), P.cp(), P.drop(7), P.ferry(12), P.weight(4), P.cp(), P.lift(7),
-      P.stones([1, -1, 1, -1]), P.cp(), P.drop(7), P.headwind(3), P.goal()], needles: NEEDLES }),
+    hint: `最後一關！所有學過的機關都在這裡。綁緊彼此，一起到終點。`,
+    parts: [P.start(), P.timed(1.8), P.gusts(3), P.cp(), P.hooks(4), P.cloudBridge(10), P.cp(), P.both(),
+      P.belt(14, -1), P.cp(), P.gustLift(9), P.clouds([0, -1, 1]), P.cp(), P.drop(9), P.swap(), P.scissors(4),
+      P.keyTower(4, true), P.cp(), P.gustJump(), P.climb(4), P.needles(12), P.cp(), P.drop(4), P.ferry(12),
+      P.weight(4), P.cp(), P.lift(7), P.cloudBridge(8), P.cp(), P.drop(7), P.headwind(3), P.goal()],
+    clouds: CLOUDS, needles: NEEDLES }),
 };
 
 export const CHAPTERS = [
-  { name: '第一章　毛線房間', levels: [level1(), NEW.walk, level2(), NEW.buttons, level3(), NEW.hills, NEW.storeroom, NEW.cleanup] },
-  { name: '第二章　工坊與花園', levels: [level4(), NEW.gears, level5(), NEW.windmill, NEW.maze, level6(), NEW.laundry, NEW.gate] },
-  { name: '第三章　風暴之上', levels: [level7(), NEW.night, NEW.thunder, NEW.bridges, NEW.eye, NEW.pins, NEW.spool, NEW.finale] },
+  { name: '第一章　毛線房間', levels: [
+    withKey(level1(), { theme: 'yarnroom', cp: 1 }), NEW.hop, withKey(level2(), { theme: 'yarnroom', cp: 2 }),
+    NEW.springs, NEW.hooks, NEW.buttons, NEW.hills, NEW.cleanup] },
+  { name: '第二章　縫紉工坊', levels: [
+    withKey(level4(), { theme: 'workshop', cp: 2 }), NEW.belts, withKey(level3(), { theme: 'workshop', cp: 2 }),
+    NEW.gears, NEW.maze, NEW.pins, NEW.night, NEW.gate] },
+  { name: '第三章　風暴之上', levels: [
+    withKey(level5(), { theme: 'storm', cp: 2 }), NEW.clouds, NEW.gusts, withKey(level6(), { theme: 'storm', cp: 3 }),
+    NEW.updraft, NEW.thunder, withKey(level7(), { theme: 'storm', cp: 3 }), NEW.finale] },
 ];
 export const LEVELS = CHAPTERS.flatMap((c, ci) => c.levels.map((l, i) => ({ ...l, chapter: ci, inChapter: i })));
 export const LEVELS_PER_CHAPTER = 8;

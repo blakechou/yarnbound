@@ -226,3 +226,35 @@ export function drawDye(ctx, surfaceY, worldW, worldH, theme, t) {}
 ## New sfx
 
 `'needles'` (a quick metallic shing), `'belt'` (not needed, may be a no-op), `'lift'` (soft whirr).
+
+## v4
+
+All existing function signatures and behaviour remain compatible. Art and audio functions continue
+to be fail-soft and must never throw.
+
+### Player additions
+
+`drawPlayer(ctx, p, t)` accepts `p.state === 'downed'`. A downed critter is a greyed, bottom-aligned
+papercraft pancake at roughly 35–40% of its normal height and about 1.3 times its normal width, with
+knocked-out eyes and circling stars. The optional boolean `p.hasKey` draws a small golden key bobbing
+just above the body; the engine handles the player name tag.
+
+### Prop additions
+
+The `drawProp(ctx, kind, x, y, w, h, state, theme, t)` signature is unchanged and adds:
+
+- `'key'`: `{}` with `w = h = 32`. A bobbing, sparkling golden key with a small yarn tag.
+- `'lock'`: `{ open: 0..1 }` with `w = 32`, `h = n × 32`. A sturdy locked door with a prominent
+  padlock/keyhole emblem, visually distinct from the button-controlled `'door'`; it slides upward
+  and fades as `open` approaches 1.
+- `'cloud'`: `{ solid: 0..1, warn: 0..1 }` with `w = h = 32`, one prop per tile. A soft papercraft
+  cloud platform that fades and shrinks toward a faint dashed outline at `solid = 0`; `warn > 0`
+  adds a pre-vanish wobble and flicker.
+- `'wind'` additionally accepts `{ on: 0..1, warn: 0..1 }`. `on` defaults to 1 and preserves the
+  existing full wind-zone rendering. Near 0 it leaves only a faint directional hint; `warn > 0`
+  draws a few short pre-start streaks. Existing `fx` and `fy` direction/strength values are unchanged.
+
+### Sound additions
+
+`sfx(name, opts)` adds `'key'` (bright pickup chime), `'unlock'` (clunk plus chime), `'down'`
+(soft comic flop/squish), `'revive'` (rising sparkle pop), and `'gust'` (whoosh).

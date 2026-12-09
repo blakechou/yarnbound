@@ -3,6 +3,7 @@
 // Each client is { id, send(msg) }; messages are the same JSON objects the client speaks.
 
 import { Game } from './sim.js';
+import { EMOTES } from './emotes.js';
 import { LEVELS, CHAPTERS, LEVELS_PER_CHAPTER, unlockedCount } from './levels.js';
 
 export const MAX_PLAYERS = 8;
@@ -153,7 +154,7 @@ export class Room {
       case 'ping': client.send({ t: 'pong', ts: m.ts }); break;
       case 'rtt': client.ping = Math.max(0, Math.min(9999, Number(m.ms) || 0)); break;
       case 'emote':
-        if (client.joined) this.broadcast({ t: 'emote', id, e: String(m.e || '').slice(0, 4) });
+        if (client.joined && EMOTES.some(x => x.e === m.e)) this.broadcast({ t: 'emote', id, e: m.e });
         break;
     }
   }
